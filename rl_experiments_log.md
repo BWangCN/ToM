@@ -614,3 +614,46 @@ Next: `HumanLikeDefender` (hang-back positioning at ~4-5 m ahead of the
 attacker on the goal side, shadow x, reaction delay 0.4 s, commit-to-pursuit
 below ~3.5 m held >= 0.7 s) and re-run the `--env human` ladder against it;
 target: attacker ~45 %, goal feint > motion feint as in the data.
+
+### Two human-calibrated defenders (2026-09-23) — `--env human --defender {intercept_d04, humanlike}`
+
+A. `intercept_d04`: the ideal interceptor with only the reaction delay set to
+   the measured human value (0.4 s instead of 0.2 s).
+B. `humanlike` (`HumanLikeDefender`): hang back `ahead_m`=4.6 m in front of the
+   attacker, shadow its x, never retreat past 8.6 m below the goal line;
+   commit to the interception point inside 3.5 m; a >=45° reversal of the
+   commanded direction is accepted only 0.7 s after the previous one;
+   reaction delay 0.4 s. All values from `human_logs.py`.
+
+Attacker win rate, human kinematics, 60-200 ep (200 ep for the ladder rows).
+`goal y14` = goal-feint switch by attacker y (14 m) instead of distance,
+which is what the human attackers do against a hang-back defender.
+
+| defender | straight | goal (d_switch 6 m) | goal (y 14 m) | motion | both (y 14) |
+|---|---|---|---|---|---|
+| ideal interceptor, 0.2 s | 9.5 % | 0.5 % | – | 57.5 % | 65.5 % |
+| A. interceptor, 0.4 s | 42 % | 5-7 % | 12 % | 58-60 % | 70-77 % |
+| B. humanlike (commit 3.5 m) | 77-86 % | 44-47 % | 55 % | 67-68 % | 43-53 % |
+| B. humanlike (commit 5.0 m) | 65 % | 18 % | 37 % | 95 % | 85 % |
+| B. humanlike (commit 6.5 m) | 45 % | 48 % | 53 % | 98 % | 98 % |
+| **human data (20 rounds)** | **0/4 (no feint/juke rounds)** | **71 % given feint** | | **53 % given juke** | **45 % overall** |
+
+Neither variant reproduces the human pattern (straight loses, goal feint
+~70 %, motion feint ~50 %):
+- A keeps "motion feint works, goal feint does not": an interceptor never
+  runs the wrong way for long, whatever its delay.
+- B gets the goal feint into the human range (44-55 %) because the
+  hang-back defender shifts with the attacker's x and pays for it, but it
+  is far too passive against a straight runner (65-86 % vs ~0 %), and
+  `hold_s`/`ahead_m` barely matter (the hold-line clamp dominates).
+- Sample is one pair, 20 rounds; the human "defender" mixes styles
+  (charged straight runners in the short rounds, hung back in the long
+  ones).
+
+Next candidate (not built): a belief-committed defender: predict the goal
+from the attacker's heading with a ~0.7 s hysteresis, run the interception
+against the path to the *believed* goal. A straight runner gives the right
+belief (caught); a goal feint buys the hysteresis + delay window. That is
+the L1-with-interception execution the human annotations describe
+("anticipated the goal to be right, moved toward it in advance ... followed
+back to the left again, but missed").
