@@ -28,6 +28,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from sim2d.rules import wrap_pi  # noqa: E402
+from sim2d.feint2.defender import intercept_point  # noqa: E402
 
 
 @dataclass
@@ -60,6 +61,8 @@ class FeintConfig:
     juke_cooldown_s: float = 1.5
     juke_after_switch_s: float = 1.5    # no juke this long after a goal-feint switch
     max_jukes: int = 2
+    juke_skip_if_clear: bool = True     # no motion feint once the straight path is un-interceptable
+    juke_min_approach_frac: float = 0.5  # defender must be charging: v_d toward us >= frac * v_max
     stationary_defender_speed: float = 0.3
     # juke phases. Measured (2026-09-23) against InterceptDefender: braking
     # and a jab only cost time (omega_max, not steering angle, limits the
@@ -118,6 +121,7 @@ def compute_signals(self_state, defender_state, true_goal, fake_goal, t: float,
     t_need = float(np.linalg.norm(true_goal - p_a)) / v_max * t_need_factor
 
     v_d = d[3] * np.array([math.cos(d[2]), math.sin(d[2])])
+    approach_d = float(np.dot(v_d, (p_a - p_d) / d_ad)) if d_ad > 1e-6 else 0.0
     to_fake = fake_goal - p_d
     nv, nf = float(np.linalg.norm(v_d)), float(np.linalg.norm(to_fake))
     cos_sim = float(np.dot(v_d, to_fake) / (nv * nf)) if nv > 1e-6 and nf > 1e-6 else 0.0
@@ -125,8 +129,19 @@ def compute_signals(self_state, defender_state, true_goal, fake_goal, t: float,
                               0.0, 1.0))
     commit_d = 0.5 * max(cos_sim, 0.0) + 0.5 * dist_term
 
+    # 'clear': running straight at the true goal at v_max, the defender (assumed
+    # at least as fast as us) cannot reach our path before we reach the goal.
+    to_goal = true_goal - p_a
+    dist_goal = float(np.linalg.norm(to_goal))
+    clear = False
+    if dist_goal > 1e-6:
+        v_run = v_max * to_goal / dist_goal
+        sol = intercept_point(p_a, v_run, p_d, max(float(d[3]), v_max))
+        clear = sol is None or sol[1] > dist_goal / v_max
+
     return {'t_remain': max_episode_seconds - t, 't_need': t_need, 'd_ad': d_ad,
-            'closing': closing, 'bearing_d': bearing_d, 'commit_d': commit_d}
+            'closing': closing, 'bearing_d': bearing_d, 'commit_d': commit_d,
+            'clear': clear, 'approach_d': approach_d}
 
 
 class MotionSmoother:
@@ -279,9 +294,14 @@ class TwoLayerFeintAttacker:
         cfg, p = self.cfg, self.p
         if self.switch_t is not None and (self.t - self.switch_t) < cfg.juke_after_switch_s - _EPS:
             return False          # the switch itself is the evasive move; let it play out
+        if cfg.juke_skip_if_clear and sig['clear']:
+            return False          # the gap is already open: a juke would only give it back
         return (p['juke_d_min'] <= sig['d_ad'] <= p['juke_d_max']
                 and abs(sig['bearing_d']) < math.radians(cfg.juke_cone_deg)
                 and sig['closing'] > 0.0
+                # a motion feint is for a *charging* defender; a waiting one
+                # (hang-back) is not fooled and just keeps its position
+                and sig['approach_d'] >= cfg.juke_min_approach_frac * self.params['v_max'] - _EPS
                 and (self.t - self.last_juke_end) >= cfg.juke_cooldown_s - _EPS
                 and self.juke_count < cfg.max_jukes)
 

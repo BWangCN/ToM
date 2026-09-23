@@ -754,3 +754,39 @@ Caveats:
   half_w)) before the goal-feint numbers are trusted.
 - Figures: `logs/feint2/viz/human_feint_win_humanlike_seed4_juke0.{png,mp4}`,
   `human_juke_win_humanlike_seed0_goal_feint0.{png,mp4}`.
+
+### Motion feint only against a *charging* defender (2026-09-23)
+
+Asked for: "no motion feint once the goal switch has already opened a gap".
+Implemented as `FeintConfig.juke_skip_if_clear` (skip when the straight run
+to the goal is un-interceptable by a defender at least as fast as us) — but
+diagnosing the "both" collapse showed the real problem was different: in
+"both" mode the juke fired 0.5–1.2 s into the run, at d_ad 5.5–8 m, *before*
+the goal switch, against a hang-back defender that was standing still
+(closing > 0 was satisfied by our own approach). `_start_juke` then forced
+`goal_state = 'commit'`, so the goal feint never happened and the 6 m cut ran
+into a waiting defender. The un-interceptable test never fired at 6–8 m.
+
+Second rule, the one that matters: `juke_min_approach_frac = 0.5` — the
+defender's velocity component toward us must be ≥ 0.5·v_max. A waiting
+(hang-back) defender is not fooled by a cut; a charging one is. Human
+motion-feint turns were at d_ad 2.6–4.0 m, i.e. after the human defender
+committed, consistent with this.
+
+Attacker win rate, human kinematics, 200 ep (60 ep grid in brackets):
+
+| defender | motion (before → after) | both (before → after) | both, y14 switch |
+|---|---|---|---|
+| humanlike commit 3.5 m | 52 % (83/200 OOB) → **76.5 %** (0 OOB) | 30.5 % → **68.5 %** | [8 % → 62 %] |
+| humanlike commit 5.0 / 6.5 m | [100 % → 63 / 67 %] | | [100 % → 47 / 42 %] |
+| A. interceptor 0.4 s | 59.5 % (unchanged, it always charges) | 70 % (unchanged) | |
+
+humanlike 3.5 m, full row: straight 18.5 %, goal 84.5 %, motion 76.5 %,
+both 68.5 %. "both" is still below goal-only: when the juke does fire (26 %
+of episodes) it is after the switch, at the defender's commit, and half of
+those end in collision. Humans win 45 % overall with a mix, so 68 % is not
+a bad place, but the layering rule is now "juke only when charged", and the
+un-interceptable skip is a no-op in this arena (kept, off-cost).
+
+Tests: 57 pass (`test_no_juke_against_a_waiting_defender`,
+`test_no_juke_when_path_is_already_clear`).

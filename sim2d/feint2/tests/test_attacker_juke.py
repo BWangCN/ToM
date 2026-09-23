@@ -56,15 +56,15 @@ def test_side_opposes_defender_lateral_velocity():
     att = _make(_cfg_jab(), target='B')
     # defender moving to the attacker's LEFT (-x) while approaching -> cut right
     th = np.arctan2(-1.0, -1.0)
-    att.step(_st(0, 10, np.pi / 2, 3.0), _st(0, 13.5, th, 2.0), GOAL_A, GOAL_B)
-    att.step(_st(0, 10.15, np.pi / 2, 3.0), _st(-0.07, 13.43, th, 2.0), GOAL_A, GOAL_B)
+    att.step(_st(0, 10, np.pi / 2, 3.0), _st(0, 13.5, th, 3.0), GOAL_A, GOAL_B)
+    att.step(_st(0, 10.15, np.pi / 2, 3.0), _st(-0.07, 13.43, th, 3.0), GOAL_A, GOAL_B)
     assert att.juke_state == 'brake'
     assert att.cut_side == -1
     # mirror: defender moving to the attacker's RIGHT -> cut left
     att2 = _make(_cfg_jab(), target='A')
     th2 = np.arctan2(-1.0, 1.0)
-    att2.step(_st(0, 10, np.pi / 2, 3.0), _st(0, 13.5, th2, 2.0), GOAL_A, GOAL_B)
-    att2.step(_st(0, 10.15, np.pi / 2, 3.0), _st(0.07, 13.43, th2, 2.0), GOAL_A, GOAL_B)
+    att2.step(_st(0, 10, np.pi / 2, 3.0), _st(0, 13.5, th2, 3.0), GOAL_A, GOAL_B)
+    att2.step(_st(0, 10.15, np.pi / 2, 3.0), _st(0.07, 13.43, th2, 3.0), GOAL_A, GOAL_B)
     assert att2.cut_side == 1
 
 
@@ -188,3 +188,35 @@ def test_juke_only_beats_straight_vs_intercept():
     print(s, 'juke_rate', juke_rate)
     assert juke_rate >= 0.5
     assert s['attacker_win_rate'] > 0.30
+
+
+def test_no_juke_when_path_is_already_clear():
+    """Defender inside the range/cone but too far to the side to intercept the
+    straight run to the goal: with juke_skip_if_clear the attacker keeps going."""
+    goal_near = np.array([0.0, 22.0])
+    a0 = _st(0, 20, np.pi / 2, 3.0)            # 2 m from the goal, running at it
+    d0 = _st(2.0, 23.0, -np.pi / 2, 3.0)       # ahead-right, 3.6 m away, 34 deg off the nose, charging
+    # at equal speed the defender needs 0.72 s to reach the run line, we need 0.67 s: clear
+    att = _make(_cfg(juke_skip_if_clear=True))
+    att.prev_d_ad = 4.0                         # closing
+    att.step(a0, d0, GOAL_A, goal_near)
+    att.prev_d_ad = 3.9
+    att.step(a0, d0, GOAL_A, goal_near)
+    assert att.juke_count == 0
+    att2 = _make(_cfg(juke_skip_if_clear=False))
+    att2.prev_d_ad = 4.0
+    att2.step(a0, d0, GOAL_A, goal_near)
+    att2.prev_d_ad = 3.9
+    att2.step(a0, d0, GOAL_A, goal_near)
+    assert att2.juke_count == 1
+
+
+def test_no_juke_against_a_waiting_defender():
+    """Same geometry as the trigger test but the defender stands still: no juke.
+    Once it charges (moves toward us at >= 0.5 v_max) the juke fires."""
+    att = _make(_cfg_jab(), target='B')
+    att.step(_st(0, 10, np.pi / 2, 3.0), _st(0, 13.5, -np.pi / 2, 0.0), GOAL_A, GOAL_B)
+    att.step(_st(0, 10.15, np.pi / 2, 3.0), _st(0, 13.5, -np.pi / 2, 0.0), GOAL_A, GOAL_B)
+    assert att.juke_count == 0
+    att.step(_st(0, 10.3, np.pi / 2, 3.0), _st(0, 13.4, -np.pi / 2, 2.0), GOAL_A, GOAL_B)
+    assert att.juke_count == 1
