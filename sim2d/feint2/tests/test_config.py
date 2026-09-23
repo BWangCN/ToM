@@ -20,8 +20,9 @@ def test_make_env_has_600_steps_and_override():
 
 def test_block_rule_is_dead_with_zero_radius():
     # L1 camps at a goal but never touches the attacker, so with the block
-    # rule off a straight attacker must always win.
-    env = make_env(seed=0)
+    # rule off a straight attacker must always win. Original spawn heading
+    # (+y) so L1 does not U-turn through the attacker's path.
+    env = make_env(seed=0, defender_faces_attacker=False)
     eps = run_batch(env,
                     make_attacker=lambda: StraightAttacker(env.attacker_params),
                     make_defender=lambda: L1Defender(env.defender_params),
@@ -43,3 +44,15 @@ def test_run_episode_shapes():
     assert ep['assigned_target'] in ('A', 'B')
     np.testing.assert_allclose(ep['true_goal'],
                                ep['goal_A'] if ep['assigned_target'] == 'A' else ep['goal_B'])
+
+
+def test_defender_spawns_facing_attacker():
+    env = make_env(seed=0)
+    for s in range(5):
+        env.reset(seed=s)
+        theta = float(env.defender_state[2])
+        assert abs(theta + np.pi / 2) < np.radians(10) + 1e-6, theta
+        np.testing.assert_allclose(env.history['defender'][0], env.defender_state)
+    env2 = make_env(seed=0, defender_faces_attacker=False)
+    env2.reset(seed=0)
+    assert abs(float(env2.defender_state[2]) - np.pi / 2) < np.radians(10) + 1e-6
