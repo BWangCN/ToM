@@ -566,3 +566,51 @@ goal feint can be judged under this setting.
 
 Figures: `logs/feint2/viz/human_juke_win_intercept_seed0_goal_feint0.{png,mp4}`.
 Rerun: `python -m sim2d.feint2.sanity --env human --rows all --episodes 200`.
+
+### Human pilot logs analysed (2026-09-23) — `sim2d/feint2/human_logs.py`
+
+Data: `data/human-game-session/` (3 cumulative zips; latest = 20 rounds,
+2 sessions 0910-114743 [13] + 0910-121403 [7], mouse control, same pair,
+players' own segment annotations on 10 rounds). Run:
+`python -m sim2d.feint2.human_logs data/human-game-session/0910-114743`.
+Outputs in `logs/feint2/human/` (rounds.csv, summary.json, trajectories.png,
+reaction.png).
+
+| quantity | value |
+|---|---|
+| attacker win rate | 45 % (9 goal / 9 caught / 2 timeout); session 1 54 %, session 2 29 % |
+| mean round length | 10.2 s |
+| goal feint detected (`is_feint`, 0.6 s dwell) | 35 %, win given feint 71 % |
+| motion feint detected (`is_juke`, >=45° turn within 4 m) | 75 %, win given juke 53 % |
+| neither detected | 4 rounds, 0 wins |
+| defender reaction delay (per attacker turn, n=56) | median 0.40 s, IQR 0.19-0.66 s |
+| defender reaction delay (per-round cross-correlation) | median 0.56 s |
+| attacker-defender distance at attacker turns | median 5.4 m, IQR 3.6-8.2 m |
+| attacker turns / lateral wiggles per round | 3.8 / 3.6 |
+| defender median distance below goal line / ahead of attacker | 8.6 m / 4.6 m |
+| defender commanded-direction hold (>=45° changes split) | median 0.69 s |
+| defender direction vs candidates (mean cosine) | guard-line 0.37, intercept 0.32, shadow-x 0.30, pursuit 0.15, retreat -0.15 |
+| defender best-candidate share of samples | intercept 25 %, retreat 20 %, shadow 19 %, guard 19 %, pursuit 17 % |
+
+Reading:
+1. Deception is necessary in the human game too: no round without a
+   detected feint/juke was won. Goal feints (35 %) convert better (71 %)
+   than motion feints (53 %), the opposite of the sim ladder under the
+   same kinematics vs the ideal interceptor (0.5 % vs 57 %). The gap is the
+   defender model, not the attacker.
+2. The human defender is not a midfield interceptor. It hangs back
+   (~4.6 m ahead of the attacker, ~8.6 m below the goal line, "moved back
+   to gain time" in 4 annotations), shadows x / guards the line, and only
+   commits to a pursuit late; retreat is the best-matching direction in
+   20 % of samples. Commit decisions are held ~0.7 s, and the measured
+   reaction delay is 0.4 s (2x the 0.2 s used in sim).
+3. The attacker's turn distance (median 5.4 m, IQR 3.6-8.2) matches the
+   sim's measured motion-feint window (4-7 m) and goal-feint switch window
+   (4.5-6 m); the sim attacker's timing is human-plausible.
+4. Sample is small (20 rounds, one pair, noisy round 4/5 wandering); numbers
+   are for calibration, not claims.
+
+Next: `HumanLikeDefender` (hang-back positioning at ~4-5 m ahead of the
+attacker on the goal side, shadow x, reaction delay 0.4 s, commit-to-pursuit
+below ~3.5 m held >= 0.7 s) and re-run the `--env human` ladder against it;
+target: attacker ~45 %, goal feint > motion feint as in the data.
