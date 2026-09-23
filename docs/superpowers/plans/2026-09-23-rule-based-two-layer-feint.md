@@ -264,7 +264,8 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
 
 **Interfaces:**
 - Consumes: `sim2d.rules.goto_normalized(self_state, target_xy, params)`.
-- Produces: `InterceptDefender(params, horizon_s=1.5, block_ahead_m=3.0, pursuit_radius_m=4.0, lead_s=0.3, reaction_delay_s=0.2, dt=0.05)` with `reset()`, `step(self_state, attacker_state, goal_A, goal_B) -> (v_norm, omega_norm)`, attributes `last_target: str | None` ('A'/'B', predicted goal), `mode: str` ('block' | 'pursue'), `target_xy: np.ndarray` (last go-to point, for tests/plots).
+- Produces: `InterceptDefender(params, horizon_s=1.5, block_ahead_m=3.0, reaction_delay_s=0.2, dt=0.05)` with `reset()`, `step(self_state, attacker_state, goal_A, goal_B) -> (v_norm, omega_norm)`, attributes `last_target: str | None` ('A'/'B', predicted goal), `mode: str` ('intercept' | 'block'), `target_xy: np.ndarray`; module function `intercept_point(p_a, v_a, p_d, v_d_max) -> (point, t) | None`.
+- **Executed as:** the plan's original lead-pursuit design lost to a straight attacker (83–91 % attacker win). Replaced by the closed-form interception solver and `Feint2Env` (defender spawns facing the attacker) in `config.py`. See spec §5 / §5.1. Tests were rewritten accordingly (`test_defender.py`, `test_config.py::test_defender_spawns_facing_attacker`).
 
 - [ ] **Step 1: Write the failing test**
 

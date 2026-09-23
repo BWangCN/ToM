@@ -223,24 +223,40 @@ which is what the cut exploits.
 Existing defenders do not body-block: L1 drives to a goal, L0 shadows x only.
 A catch-based game needs a defender that goes for the attacker.
 
-```
-far   (d_ad > 4.0 m):  predict attacker's goal by constant-velocity
-                       extrapolation (horizon 1.5 s, as L1). Target = point on
-                       the attacker→predicted-goal line, 3.0 m ahead of the
-                       attacker. Stand in the path.
-near  (d_ad ≤ 4.0 m):  lead pursuit: target = p_a + v_a · 0.3 s.
-```
+Implemented (2026-09-23, after measuring): every tick the defender assumes
+the attacker keeps its current velocity and solves the closed-form
+interception `|p_a + v_a·t − p_d| = v_max·t` for the earliest `t > 0`. It
+drives at that point (mode `intercept`). If no solution exists (attacker
+already past / unreachable) it falls back to standing on the
+attacker → predicted-goal line, at least `block_ahead_m` ahead of the
+attacker (mode `block`); the predicted goal is the L1-style constant-velocity
+extrapolation over `horizon_s`.
 
-Knobs: `horizon_s` (1.5), `block_ahead_m` (3.0), `pursuit_radius_m` (4.0),
-`lead_s` (0.3), `reaction_delay_s` (0.2 → the defender acts on the attacker
-state from 4 ticks ago; models human latency). Same `goto_normalized`
-execution and Ackermann limits as the other rule defenders.
+Knobs: `horizon_s` (1.5), `block_ahead_m` (3.0), `reaction_delay_s` (0.2 →
+the defender acts on the attacker state from 4 ticks ago; models human
+latency). Same `goto_normalized` execution and Ackermann limits as the other
+rule defenders.
 
-Why this defender makes both feints meaningful: the far-phase target follows
-the *predicted* goal, so a goal feint drags the defender's blocking point to
-the wrong side; the near-phase lead makes it chase the jab.
+Why this defender makes both feints meaningful: the interception point is
+computed from the attacker's *current* velocity, so a goal feint (velocity
+toward the fake goal) sends the defender to the wrong side of the field, and
+a jab shifts the near-range target to the jab side.
 
----
+Rejected variants (measured, straight attacker, 100 ep): "stand 3 m ahead
+of the attacker" (attacker win 83–91 %) and "lead pursuit 0.3 s within 4 m"
+(70–87 %) both chase a point that recedes at 3 m/s from a 2 m/s defender.
+The interception solution gives 17 % with the spawn fix below, 52 % without.
+
+### 5.1 Defender spawn heading (`Feint2Env`)
+
+`sim2d/env.py` spawns the defender facing **+y** (away from the attacker),
+which suited the goal-running L1 defender. A catch-based defender then
+spends ~2.6 s on a U-turn (radius 1.67 m at ω_max) before it can react.
+`feint_experiment_design.md` §1.1 and the Isaac config both specify the
+defender facing −y. `sim2d/feint2/config.py::Feint2Env` subclasses
+`SplitDecisionEnv` and, after `reset()`, rotates the defender heading by π
+(cfg key `defender_faces_attacker`, default True). Nothing else changes;
+`sim2d/env.py` is untouched.
 
 ## 6. Environment: no edits to existing files
 
@@ -308,8 +324,9 @@ figure.
 | `sim2d/feint2/__init__.py` | package marker |
 | `sim2d/feint2/attacker.py` | `FeintConfig`, `TwoLayerFeintAttacker`, Scheduler, `GoalFeintFSM`, `MotionFeintFSM`, `MotionSmoother` |
 | `sim2d/feint2/defender.py` | `InterceptDefender` (imports `goto_normalized` from `sim2d.rules`) |
+| `sim2d/feint2/rollout.py` | `run_episode`, `run_batch`, `summarize` shared by sanity, video, tests |
 | `sim2d/feint2/detectors.py` | `is_juke`; re-exports `is_feint`, `feint_strength` from `sim2d.feint_detector` |
-| `sim2d/feint2/config.py` | env cfg for this experiment (`block_radius: 0.0`, `max_episode_seconds: 30.0`, `target_mode: 'random'`, spawn noise) |
+| `sim2d/feint2/config.py` | env cfg for this experiment (`block_radius: 0.0`, `max_episode_seconds: 30.0`, `target_mode: 'random'`, spawn noise) + `Feint2Env` (defender spawns facing the attacker) |
 | `sim2d/feint2/sanity.py` | ladder + sweeps from §7, JSON summary |
 | `sim2d/feint2/video.py` | rollout with scripted policies, phase-coloured trajectory, MP4 via the same matplotlib approach as `make_video.py` |
 | `docs/superpowers/specs/…` | this file |
@@ -348,4 +365,5 @@ numbers in §2, so use Carter or rescale the arena.
 | Per-tick `(v, ω)` interface, not waypoints | 2026-09-23 |
 | Build in `sim2d` first; Isaac port via adapter | 2026-09-23 |
 | No edits to existing `sim2d/` files; all new code in `sim2d/feint2/`; goal-block rule disabled via `block_radius: 0.0` | 2026-09-23 |
+| Defender = closed-form interception solver (not lead pursuit); defender spawns facing the attacker via `Feint2Env` | 2026-09-23 |
 | Juke requires a brake phase (Ackermann radius argument) | 2026-09-23 |
