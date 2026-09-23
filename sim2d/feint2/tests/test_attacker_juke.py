@@ -1,7 +1,7 @@
 import numpy as np
 
 from sim2d.feint2.attacker import FeintConfig, TwoLayerFeintAttacker
-from sim2d.feint2.config import make_env
+from sim2d.feint2.config import make_sim_env as make_env
 from sim2d.feint2.defender import InterceptDefender
 from sim2d.feint2.detectors import is_juke
 from sim2d.feint2.rollout import run_batch, summarize

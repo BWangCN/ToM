@@ -790,3 +790,52 @@ un-interceptable skip is a no-op in this arena (kept, off-cost).
 
 Tests: 57 pass (`test_no_juke_against_a_waiting_defender`,
 `test_no_juke_when_path_is_already_clear`).
+
+### Single env + outward shape aim (2026-09-23)
+
+**Single env.** The human-study arena is now the only experiment env:
+`make_env()` builds it (`make_human_env` is an alias), `sanity.py` /
+`video.py` lost their `--env` flag, `DEFAULT_FEINT_CFG` (= the former
+`HUMAN_FEINT_CFG`) is applied by both. The old attacker-faster arena survives
+as `make_sim_env()` for unit tests only. Files renamed accordingly: results
+`logs/feint2/sanity_results_{defender}.json`, clips
+`logs/feint2/viz/{pick}_{defender}_seed{N}[...]` (no `human_` prefix), the
+legacy sim numbers in `logs/feint2/legacy_sim/`. Commands earlier in this
+log that say `--env human` now run without the flag.
+
+**Outward shape aim.** `FeintConfig.shape_outward_deg` (sampled, ±20 %)
+rotates the fake-goal aim away from the arena centre during the shape
+phase. Sweep, 100 ep, goal-only / both:
+
+| shape_outward_deg | 0 | 15 | 30 | 45 |
+|---|---|---|---|---|
+| humanlike, goal only | 87 % | 99 % | 100 % | 100 % |
+| humanlike, both | 70 % | 71 % | 85 % | 95 % |
+| interceptor 0.4 s, goal only | 2 % | 0 % | 7 % | 34 % |
+| interceptor 0.4 s, both | 68 % | 45 % | 19 % | 16 % |
+
+Default set to 30° (the pilot attackers' 40–50° headings are ~30° outside
+the fake-goal line). Helps against the hang-back human-like defender, hurts
+against the interceptor, which re-solves the intercept every tick and is
+simply handed a longer run. `is_feint` still fires on only 24–28 % of these
+episodes (its 25° cone is narrower than the 30° swing), so the feint_rate
+column is not a measure of whether the feint happened; the executed phase is.
+
+Ladder, 200 ep, all rules in (reversible defender, charging-only juke,
+outward aim 30°):
+
+| defender | straight | goal feint | motion feint | both |
+|---|---|---|---|---|
+| humanlike (commit 3.5 m) | 18.5 % | **100 %** | 72.5 % | 76.5 % |
+| interceptor 0.4 s | 42.5 % | 6 % | 61.5 % | 32.5 % |
+| human data (by annotation) | 0/4 | 5/5 | 2/4 | 45 % overall |
+
+Clip: `logs/feint2/viz/feint_win_humanlike_seed0_juke0.{png,mp4}` — shape
+phase bends to x = −2 m by y = 8 m, switch, straight to B; the defender
+backs to its hold line, shadows left, and is late.
+
+Open: "both" (76.5 %) still below goal-only (100 %), i.e. the motion feint
+on top of a working goal feint only costs. Against the human-like defender
+the right layering is goal feint first, motion feint only if the defender
+has already committed and is charging — which is what the rules now say,
+but the 19 % of episodes where the juke does fire still lose half.

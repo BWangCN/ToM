@@ -1,7 +1,7 @@
 import numpy as np
 
 from sim2d.feint2 import video
-from sim2d.feint2.config import make_env
+from sim2d.feint2.config import make_sim_env as make_env
 
 
 def test_plot_and_pick(tmp_path):

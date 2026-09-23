@@ -1,6 +1,6 @@
 import numpy as np
 
-from sim2d.feint2.config import FEINT2_ENV_CFG, make_env
+from sim2d.feint2.config import FEINT2_ENV_CFG, make_sim_env as make_env
 from sim2d.feint2.rollout import run_episode, run_batch, summarize
 from sim2d.rules import StraightAttacker, L1Defender
 
@@ -119,3 +119,11 @@ def test_holonomic_params_turn_in_one_tick():
     s = np.array([0.0, 5.0, np.pi / 2, 0.0, 0.0], dtype=np.float32)
     s2 = step_dynamics(s, (1.0, 1.0), env.attacker_params, env.dt)
     assert float(s2[2]) - np.pi / 2 > np.radians(80)     # 30 rad/s * 0.05 s = 86 deg
+
+
+def test_make_env_is_the_human_arena():
+    from sim2d.feint2.config import make_env as default_env, make_human_env, DEFAULT_FEINT_CFG, HUMAN_FEINT_CFG
+    assert make_human_env is default_env
+    env = default_env(seed=0)
+    assert env.defender_params['v_max'] > env.attacker_params['v_max']
+    assert DEFAULT_FEINT_CFG is HUMAN_FEINT_CFG

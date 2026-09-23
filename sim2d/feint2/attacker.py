@@ -50,6 +50,7 @@ class FeintConfig:
     y_switch_max: float = 11.0          # sampled
     commit_thresh: float = 0.7
     t_shape_max: float = 4.0            # sampled
+    shape_outward_deg: float = 0.0      # sampled; rotate the fake-goal aim away from the arena centre
     shape_bias_min: float = 0.6
     shape_bias_max: float = 1.0
     shape_speed_frac: float = 0.9
@@ -91,7 +92,7 @@ class FeintConfig:
 
 _EPS = 1e-9   # float-safe duration comparisons (t accumulates dt)
 
-SAMPLED = ('d_switch', 'y_switch_max', 't_shape_max', 'juke_d_min', 'juke_d_max',
+SAMPLED = ('d_switch', 'y_switch_max', 't_shape_max', 'shape_outward_deg', 'juke_d_min', 'juke_d_max',
            'brake_speed', 'jab_angle_deg', 'jab_duration_s', 'cut_lateral_m')
 
 
@@ -277,7 +278,13 @@ class TwoLayerFeintAttacker:
                 self.switch_t = self.t
             else:
                 b = self.p['shape_bias']
-                direction = _unit(b * _unit(fake_goal - p_a) + (1.0 - b) * _unit(true_goal - p_a))
+                # humans do not aim at the fake goal's centre: they swing out
+                # toward its outer edge (40-50 deg headings in the pilot logs)
+                fk = fake_goal - p_a
+                out = math.radians(self.p['shape_outward_deg'])
+                ang = math.atan2(fk[1], fk[0]) + (out if fk[0] < 0.0 else -out)
+                fake_dir = np.array([math.cos(ang), math.sin(ang)])
+                direction = _unit(b * fake_dir + (1.0 - b) * _unit(true_goal - p_a))
                 self.phase = 'shape'
                 return float(math.atan2(direction[1], direction[0])), self.cfg.shape_speed_frac * v_max
         if self.goal_state == 'switch':

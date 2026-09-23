@@ -24,7 +24,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from sim2d.rules import L1Defender, L2RuleDefender  # noqa: E402
-from sim2d.feint2.config import LOG_DIR, ENV_FACTORIES, FEINT_CFG_OVERRIDES, make_env  # noqa: E402
+from sim2d.feint2.config import LOG_DIR, DEFAULT_FEINT_CFG, make_env  # noqa: E402
 from sim2d.feint2.attacker import FeintConfig, TwoLayerFeintAttacker  # noqa: E402
 from sim2d.feint2.defender import InterceptDefender, HumanLikeDefender  # noqa: E402
 from sim2d.feint2.detectors import episode_metrics  # noqa: E402
@@ -52,8 +52,8 @@ def _make_defender(name: str, env):
 
 
 def pick_episode(env, cfg_kwargs: Dict, defender_name: str, pick: str,
-                 n_search: int, base_seed: int, env_name: str = 'sim') -> Dict:
-    kw = dict(FEINT_CFG_OVERRIDES[env_name])
+                 n_search: int, base_seed: int) -> Dict:
+    kw = dict(DEFAULT_FEINT_CFG)
     kw.update(cfg_kwargs)
     attacker = TwoLayerFeintAttacker(env.attacker_params, cfg=FeintConfig(**kw),
                                      dt=env.dt, max_episode_seconds=env.max_episode_seconds,
@@ -174,7 +174,6 @@ def main(argv=None):
     ap.add_argument('--no-mp4', action='store_true')
     ap.add_argument('--no-goal-feint', action='store_true')
     ap.add_argument('--no-juke', action='store_true')
-    ap.add_argument('--env', default='sim', choices=list(ENV_FACTORIES))
     args = ap.parse_args(argv)
 
     cfg_kwargs = {}
@@ -183,10 +182,9 @@ def main(argv=None):
     if args.no_juke:
         cfg_kwargs['juke_enabled'] = False
 
-    env = ENV_FACTORIES[args.env](seed=args.seed)
-    ep = pick_episode(env, cfg_kwargs, args.defender, args.pick, args.n_search, args.seed,
-                      env_name=args.env)
-    stem = f"{args.env}_{ep['pick']}_{args.defender}_seed{ep['seed']}"
+    env = make_env(seed=args.seed)
+    ep = pick_episode(env, cfg_kwargs, args.defender, args.pick, args.n_search, args.seed)
+    stem = f"{ep['pick']}_{args.defender}_seed{ep['seed']}"
     if cfg_kwargs:
         stem += '_' + '_'.join(k.replace('_enabled', '') + '0' for k in cfg_kwargs)
     out_dir = Path(args.out_dir)

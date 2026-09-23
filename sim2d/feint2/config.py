@@ -82,6 +82,10 @@ HUMAN_FEINT_CFG = {
     # vs 0 % at 2.5-4.5 m and 7 % for a straight run.
     'juke_d_min': 4.0,
     'juke_d_max': 7.0,
+    # Human attackers swing out to 40-50 deg headings (x = +-4.5 m by y = 12 m),
+    # i.e. ~30 deg outside the fake goal's centre line. Sweep 2026-09-23 vs
+    # HumanLikeDefender: goal-feint win 87 -> 100 %, both 70 -> 85 % at 30 deg.
+    'shape_outward_deg': 30.0,
 }
 
 
@@ -155,18 +159,21 @@ class Feint2Env(SplitDecisionEnv):
         return obs, info
 
 
-def make_env(seed: int = 0, **overrides) -> Feint2Env:
+def make_sim_env(seed: int = 0, **overrides) -> Feint2Env:
+    """Legacy ToM sim2d arena (attacker faster, Ackermann car). Unit tests only;
+    every experiment since 2026-09-23 runs in the human-study arena."""
     cfg = dict(FEINT2_ENV_CFG)
     cfg.update(overrides)
     return Feint2Env(cfg=cfg, seed=seed)
 
 
-def make_human_env(seed: int = 0, **overrides) -> Feint2Env:
-    """Env matched to tom-human-study/game.config.js (see module docstring)."""
+def make_env(seed: int = 0, **overrides) -> Feint2Env:
+    """The single experiment env: tom-human-study/game.config.js in sim units
+    (see module docstring). `make_human_env` is an alias."""
     cfg = dict(HUMAN_STUDY_CFG)
     cfg.update(overrides)
     return Feint2Env(cfg=cfg, seed=seed)
 
 
-ENV_FACTORIES = {'sim': make_env, 'human': make_human_env}
-FEINT_CFG_OVERRIDES = {'sim': {}, 'human': HUMAN_FEINT_CFG}
+make_human_env = make_env
+DEFAULT_FEINT_CFG = HUMAN_FEINT_CFG     # FeintConfig overrides used by sanity.py / video.py

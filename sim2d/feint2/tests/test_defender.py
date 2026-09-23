@@ -1,6 +1,6 @@
 import numpy as np
 
-from sim2d.feint2.config import make_env
+from sim2d.feint2.config import make_sim_env as make_env
 from sim2d.feint2.defender import InterceptDefender, intercept_point
 from sim2d.feint2.rollout import run_batch, summarize
 from sim2d.rules import StraightAttacker

@@ -1,7 +1,7 @@
 import json
 
 from sim2d.feint2 import sanity
-from sim2d.feint2.config import make_env
+from sim2d.feint2.config import make_sim_env as make_env
 
 
 def test_evaluate_has_extended_keys():
