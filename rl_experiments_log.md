@@ -657,3 +657,45 @@ belief (caught); a goal feint buys the hysteresis + delay window. That is
 the L1-with-interception execution the human annotations describe
 ("anticipated the goal to be right, moved toward it in advance ... followed
 back to the left again, but missed").
+
+### Feint2 — are the human-log feint/juke labels trustworthy? (2026-09-23, correction)
+
+Checked `is_feint` / `is_juke` output round by round against the players' own
+free-text annotations (11 of 20 rounds have attacker text, none use the label
+set). Script: `sim2d/feint2/annot_check.py`, figure
+`logs/feint2/human/rounds_grid_annot_check.png`.
+
+**Goal feint (`is_feint`, 25° cone to goal centre, 0.6 s dwell) — unreliable.**
+- Missed 3 rounds the attacker explicitly describes as "feinted right/left then
+  turned to the real goal": 114743 r007, r011, (r001 mild). Humans run on
+  30–50° diagonals toward the goal *rectangle edge*, so heading-to-centre sits
+  at 25–35° and the run never qualifies.
+- 4 of the 7 "True" verdicts (r002, r009, 121403 r003, r007) rest on the initial
+  straight-up segment, which is within 25° of *both* goals from the spawn, not on
+  the actual excursion. Two of those (r009, 121403 r003) are real goal feints
+  per the annotations, the other two are debatable.
+- Only r006 was detected for the right reason.
+- The two 30 s timeout rounds (r004, r005) are random wandering and flag both
+  feint and juke; they should be excluded.
+
+**Motion feint (`is_juke`, ≥45° in 1 s inside 4 m) — too loose.** Fires on
+14/20 rounds including gentle 47–58° bends (r008, 121403 r004, r006). It also
+fires on goal switches executed inside 4 m (r007, r009), so by the distance
+criterion the two categories overlap: human attackers switch goal at 2.5–4 m
+from the defender, exactly the window we reserved for motion feints.
+
+A lateral-velocity rule (sustained |vx| > 1.5 m/s toward the wrong goal while
+d_ad > 4 m, later toward the real goal; motion feint = ≥90° in 0.7 s inside
+4.5 m) recovers r007/r011 but drops r006/r009 and flags all close-range
+zig-zags as both. No threshold pair separates the two cleanly on this data.
+
+**Consequence.** The earlier "win | goal feint 71 %, win | motion feint 53 %"
+numbers are detector artefacts and must not be used as calibration targets.
+Counting by the attackers' own descriptions instead (n tiny):
+goal feint (r006, r007, r009, r011, 121403 r003) → attacker won 5/5;
+close-range direction change to confuse (121403 r002, r005, r007; r011) → 2/4;
+no annotation / straight (r003, r012, r010 etc.) → defender won every short one.
+The qualitative conclusion (straight loses, goal feint works, motion feint is a
+coin flip) survives; the percentages do not. Next time: hand-label each round
+(goal feint / motion feint / neither, with switch time) rather than trusting the
+sim detectors, and tune detectors to those labels.
