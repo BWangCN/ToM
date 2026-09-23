@@ -6,11 +6,19 @@ bounds. The goal-block rule of SplitDecisionEnv is disabled by setting
 block_radius to 0.0 (the check `dist < 0.0` can never be true), so no
 existing env code is touched.
 
-Feint2Env subclasses SplitDecisionEnv only to spawn the defender FACING the
+Feint2Env subclasses SplitDecisionEnv to (a) spawn the defender FACING the
 attacker (-y), as in feint_experiment_design.md §1.1 and the Isaac config
-(start_heading_deg -90). sim2d.env spawns it facing +y, which was fine for
+(start_heading_deg -90) -- sim2d.env spawns it facing +y, which was fine for
 the goal-running L1 defender but costs a catch-based defender a 2.6 s
-U-turn before it can do anything.
+U-turn -- and (b) support two rule variants needed to match the human study
+(/home/mkim229/tom-human-study/game.config.js): entering the decoy goal is
+NOT a loss (`wrong_goal_is_loss: False`) and goals can be rectangles
+(`goal_half_w`, `goal_half_h`) instead of circles.
+
+HUMAN_STUDY_CFG converts that study's parameters to sim units with
+900 px = 24 m (1 px = 0.02667 m): defender 215 px/s > attacker 200 px/s,
+instant direction changes (approximated by a very large omega_max), catch at
+26 px, spawns on the centre line, 160x80 px goals in the top corners.
 """
 from __future__ import annotations
 
@@ -36,12 +44,101 @@ FEINT2_ENV_CFG = {
 
 LOG_DIR = _ROOT / 'logs' / 'feint2'
 
+_PX = 24.0 / 900.0            # metres per pixel of the human study arena
+_HOLONOMIC = {'omega_max': 30.0, 'delta_max': np.radians(85.0), 'L': 0.5}
+
+HUMAN_STUDY_CFG = {
+    'block_radius': 0.0,
+    'max_episode_seconds': 30.0,
+    'target_mode': 'random',
+    'wrong_goal_is_loss': False,                 # entering the decoy does nothing
+    'defender_faces_attacker': True,
+    'arena_x_half': 300 * _PX,                   # 8.0 m
+    'arena_y_min': 0.0,
+    'arena_y_max': 900 * _PX,                    # 24.0 m
+    'goal_A': [-180 * _PX, (900 - 70) * _PX],    # (-4.8, 22.13)
+    'goal_B': [+180 * _PX, (900 - 70) * _PX],
+    'goal_half_w': 80 * _PX,                     # 160 x 80 px rectangle
+    'goal_half_h': 40 * _PX,
+    'goal_radius': 1.07,                         # unused when goal_half_* set; kept sane
+    'r_body': 13 * _PX,                          # 2*r_body = 26 px catch distance
+    'attacker_spawn': [0.0, (900 - 810) * _PX],  # (0, 2.4)
+    'defender_spawn': [0.0, (900 - 469.8) * _PX],  # (0, 11.47)
+    'spawn_xy_noise': 0.5,                       # study has none; small jitter for variety
+    'attacker_params': {'v_max': 200 * _PX, **_HOLONOMIC},   # 5.33 m/s
+    'defender_params': {'v_max': 215 * _PX, **_HOLONOMIC},   # 5.73 m/s
+}
+
+# FeintConfig overrides that go with HUMAN_STUDY_CFG: absolute speeds scaled
+# to the new v_max and a near-instant smoother (keyboard input has no lag).
+HUMAN_FEINT_CFG = {
+    'brake_speed': 200 * _PX,
+    'cut_speed': 200 * _PX,
+    'heading_rate_max_deg': 720.0,
+    'tau_v': 0.05,
+    'tau_omega': 0.05,
+}
+
 
 class Feint2Env(SplitDecisionEnv):
     def __init__(self, cfg: Optional[dict] = None, seed: int = 0):
         cfg = dict(cfg or {})
         self.defender_faces_attacker = bool(cfg.pop('defender_faces_attacker', True))
+        self.wrong_goal_is_loss = bool(cfg.pop('wrong_goal_is_loss', True))
+        self.goal_half_w = cfg.pop('goal_half_w', None)
+        self.goal_half_h = cfg.pop('goal_half_h', None)
         super().__init__(cfg=cfg, seed=seed)
+
+    # -- goal test: circle (parent) or rectangle (human study) --------------
+    def _in_goal(self, pos, goal) -> bool:
+        if self.goal_half_w is not None and self.goal_half_h is not None:
+            return (abs(float(pos[0] - goal[0])) <= float(self.goal_half_w)
+                    and abs(float(pos[1] - goal[1])) <= float(self.goal_half_h))
+        return float(np.linalg.norm(pos - goal)) < self.goal_radius
+
+    def _check_termination(self):
+        # Same order as SplitDecisionEnv._check_termination; only the goal
+        # test and the wrong-goal clause differ. Falls through to the parent
+        # when neither variant is active so default behaviour is unchanged.
+        if self.wrong_goal_is_loss and self.goal_half_w is None:
+            return super()._check_termination()
+
+        a_pos = self.attacker_state[:2]
+        d_pos = self.defender_state[:2]
+        info = {'t_steps': self.t}
+
+        if float(np.linalg.norm(a_pos - d_pos)) < self.collision_radius:
+            info.update({'outcome': 'collision', 'winner': 'defender'})
+            return True, self.loss_reward, info
+
+        for g_name, g_pos in (('A', self.goal_A), ('B', self.goal_B)):
+            if not self._in_goal(a_pos, g_pos):
+                continue
+            if self.assigned_target is not None and g_name != self.assigned_target:
+                if self.wrong_goal_is_loss:
+                    info.update({'outcome': f'wrong_goal_{g_name}', 'winner': 'defender',
+                                 'goal': g_name, 'assigned_target': self.assigned_target})
+                    return True, self.loss_reward, info
+                continue                      # decoy: nothing happens
+            if float(np.linalg.norm(d_pos - g_pos)) < self.block_radius:
+                info.update({'outcome': f'blocked_at_{g_name}', 'winner': 'defender',
+                             'goal': g_name, 'assigned_target': self.assigned_target})
+                return True, self.loss_reward, info
+            info.update({'outcome': f'won_at_{g_name}', 'winner': 'attacker',
+                         'goal': g_name, 'assigned_target': self.assigned_target})
+            return True, self.win_reward, info
+
+        if (abs(float(a_pos[0])) > self.arena_x_half
+                or float(a_pos[1]) < self.arena_y_min
+                or float(a_pos[1]) > self.arena_y_max):
+            info.update({'outcome': 'out_of_bounds', 'winner': 'defender'})
+            return True, self.loss_reward, info
+
+        if self.t >= self.max_steps:
+            info.update({'outcome': 'timeout', 'winner': 'defender'})
+            return True, self.loss_reward, info
+
+        return False, 0.0, info
 
     def reset(self, seed: Optional[int] = None, options: Optional[dict] = None):
         obs, info = super().reset(seed=seed, options=options)
@@ -57,3 +154,14 @@ def make_env(seed: int = 0, **overrides) -> Feint2Env:
     cfg = dict(FEINT2_ENV_CFG)
     cfg.update(overrides)
     return Feint2Env(cfg=cfg, seed=seed)
+
+
+def make_human_env(seed: int = 0, **overrides) -> Feint2Env:
+    """Env matched to tom-human-study/game.config.js (see module docstring)."""
+    cfg = dict(HUMAN_STUDY_CFG)
+    cfg.update(overrides)
+    return Feint2Env(cfg=cfg, seed=seed)
+
+
+ENV_FACTORIES = {'sim': make_env, 'human': make_human_env}
+FEINT_CFG_OVERRIDES = {'sim': {}, 'human': HUMAN_FEINT_CFG}

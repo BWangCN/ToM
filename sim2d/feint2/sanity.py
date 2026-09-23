@@ -2,6 +2,7 @@
 
     python -m sim2d.feint2.sanity --rows all --episodes 200
     python -m sim2d.feint2.sanity --rows none --sweep all --episodes 100
+    python -m sim2d.feint2.sanity --env human --rows all --episodes 200
 
 Rows (spec §7.2):
   1 StraightAttacker            vs InterceptDefender   expect attacker win <= 30 %
@@ -26,7 +27,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from sim2d.rules import StraightAttacker, L1Defender, L2RuleDefender  # noqa: E402
-from sim2d.feint2.config import LOG_DIR, make_env  # noqa: E402
+from sim2d.feint2.config import LOG_DIR, ENV_FACTORIES, FEINT_CFG_OVERRIDES, make_env  # noqa: E402
 from sim2d.feint2.attacker import FeintConfig, TwoLayerFeintAttacker  # noqa: E402
 from sim2d.feint2.defender import InterceptDefender  # noqa: E402
 from sim2d.feint2.detectors import episode_metrics  # noqa: E402
@@ -52,9 +53,14 @@ def evaluate(env, make_attacker: Callable, make_defender: Callable,
     return out
 
 
+_ENV_NAME = 'sim'     # set by main(--env); selects env factory + FeintConfig overrides
+
+
 def _att(cfg_kwargs: Dict, seed: int = 0):
     def make(env):
-        return TwoLayerFeintAttacker(env.attacker_params, cfg=FeintConfig(**cfg_kwargs),
+        kw = dict(FEINT_CFG_OVERRIDES[_ENV_NAME])
+        kw.update(cfg_kwargs)
+        return TwoLayerFeintAttacker(env.attacker_params, cfg=FeintConfig(**kw),
                                      dt=env.dt, max_episode_seconds=env.max_episode_seconds,
                                      rng=np.random.default_rng(seed))
     return make
@@ -110,7 +116,7 @@ def run_ladder(rows: List[int], n_episodes: int, seed: int) -> Dict:
     for idx, (name, mk_att, mk_def, note) in enumerate(LADDER, start=1):
         if idx not in rows and not (idx >= 5 and 5 in rows):
             continue
-        env = make_env(seed=seed)
+        env = ENV_FACTORIES[_ENV_NAME](seed=seed)
         print(f"\n=== {name} ===  ({note})")
         r = evaluate(env, lambda: mk_att(env), lambda: mk_def(env), n_episodes, seed)
         print(f"  attacker_win = {r['attacker_win_rate']:.2%}  feint_rate = {r['feint_rate']:.2%}  "
@@ -128,7 +134,7 @@ def run_sweeps(which: List[str], n_episodes: int, seed: int) -> Dict:
         rows = []
         print(f"\n=== sweep {key}: {param} in {values}  extra={extra} ===")
         for v in values:
-            env = make_env(seed=seed)
+            env = ENV_FACTORIES[_ENV_NAME](seed=seed)
             mk = _att({param: v, **extra})
             r = evaluate(env, lambda: mk(env), lambda: _intercept(env), n_episodes, seed)
             rows.append({param: v, 'attacker_win': r['attacker_win_rate'],
@@ -146,8 +152,15 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument('--sweep', default='none', choices=['none', 'all', *SWEEPS.keys()])
     ap.add_argument('--episodes', type=int, default=200)
     ap.add_argument('--seed', type=int, default=0)
-    ap.add_argument('--out', default=str(LOG_DIR / 'sanity_results.json'))
+    ap.add_argument('--env', default='sim', choices=list(ENV_FACTORIES),
+                    help="'sim' = ToM sim2d params (attacker faster); "
+                         "'human' = tom-human-study params (defender faster, holonomic)")
+    ap.add_argument('--out', default=None)
     args = ap.parse_args(argv)
+    global _ENV_NAME
+    _ENV_NAME = args.env
+    if args.out is None:
+        args.out = str(LOG_DIR / f'sanity_results_{args.env}.json')
 
     if args.rows == 'all':
         rows = [1, 2, 3, 4, 5]

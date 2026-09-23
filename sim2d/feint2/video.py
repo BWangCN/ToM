@@ -17,14 +17,14 @@ import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.animation as animation  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
-from matplotlib.patches import Circle  # noqa: E402
+from matplotlib.patches import Circle, Rectangle  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from sim2d.rules import L1Defender, L2RuleDefender  # noqa: E402
-from sim2d.feint2.config import LOG_DIR, make_env  # noqa: E402
+from sim2d.feint2.config import LOG_DIR, ENV_FACTORIES, FEINT_CFG_OVERRIDES, make_env  # noqa: E402
 from sim2d.feint2.attacker import FeintConfig, TwoLayerFeintAttacker  # noqa: E402
 from sim2d.feint2.defender import InterceptDefender  # noqa: E402
 from sim2d.feint2.detectors import episode_metrics  # noqa: E402
@@ -48,8 +48,10 @@ def _make_defender(name: str, env):
 
 
 def pick_episode(env, cfg_kwargs: Dict, defender_name: str, pick: str,
-                 n_search: int, base_seed: int) -> Dict:
-    attacker = TwoLayerFeintAttacker(env.attacker_params, cfg=FeintConfig(**cfg_kwargs),
+                 n_search: int, base_seed: int, env_name: str = 'sim') -> Dict:
+    kw = dict(FEINT_CFG_OVERRIDES[env_name])
+    kw.update(cfg_kwargs)
+    attacker = TwoLayerFeintAttacker(env.attacker_params, cfg=FeintConfig(**kw),
                                      dt=env.dt, max_episode_seconds=env.max_episode_seconds,
                                      rng=np.random.default_rng(base_seed))
     defender = _make_defender(defender_name, env)
@@ -57,6 +59,10 @@ def pick_episode(env, cfg_kwargs: Dict, defender_name: str, pick: str,
     for i in range(n_search):
         ep = run_episode(env, attacker, defender, seed=base_seed + i)
         ep['metrics'] = episode_metrics(ep)
+        ep.update({'arena_x_half': env.arena_x_half, 'arena_y_min': env.arena_y_min,
+                   'arena_y_max': env.arena_y_max, 'goal_radius': env.goal_radius,
+                   'goal_half_w': getattr(env, 'goal_half_w', None),
+                   'goal_half_h': getattr(env, 'goal_half_h', None)})
         first = first or ep
         won = ep['metrics']['winner'] == 'attacker'
         if pick == 'first':
@@ -82,12 +88,17 @@ def _phase_segments(ep: Dict):
 
 
 def _draw_static(ax, ep: Dict):
-    ax.set_xlim(-12.5, 12.5)
-    ax.set_ylim(-1.0, 24.8)
+    xh = float(ep.get('arena_x_half', 12.0))
+    ax.set_xlim(-xh - 0.5, xh + 0.5)
+    ax.set_ylim(float(ep.get('arena_y_min', -1.0)), float(ep.get('arena_y_max', 24.0)) + 0.8)
     ax.set_aspect('equal')
     ax.grid(True, alpha=0.25)
-    ax.add_patch(Circle(ep['goal_A'], GOAL_RADIUS, color='#3498db', alpha=0.2))
-    ax.add_patch(Circle(ep['goal_B'], GOAL_RADIUS, color='#e67e22', alpha=0.2))
+    hw, hh = ep.get('goal_half_w'), ep.get('goal_half_h')
+    for g, c in ((ep['goal_A'], '#3498db'), (ep['goal_B'], '#e67e22')):
+        if hw is not None and hh is not None:
+            ax.add_patch(Rectangle((g[0] - hw, g[1] - hh), 2 * hw, 2 * hh, color=c, alpha=0.2))
+        else:
+            ax.add_patch(Circle(g, float(ep.get('goal_radius', GOAL_RADIUS)), color=c, alpha=0.2))
     ax.plot(*ep['goal_A'], marker='*', markersize=18, color='#2980b9')
     ax.plot(*ep['goal_B'], marker='*', markersize=18, color='#d35400')
     m = ep.get('metrics') or episode_metrics(ep)
@@ -155,6 +166,7 @@ def main(argv=None):
     ap.add_argument('--no-mp4', action='store_true')
     ap.add_argument('--no-goal-feint', action='store_true')
     ap.add_argument('--no-juke', action='store_true')
+    ap.add_argument('--env', default='sim', choices=list(ENV_FACTORIES))
     args = ap.parse_args(argv)
 
     cfg_kwargs = {}
@@ -163,9 +175,10 @@ def main(argv=None):
     if args.no_juke:
         cfg_kwargs['juke_enabled'] = False
 
-    env = make_env(seed=args.seed)
-    ep = pick_episode(env, cfg_kwargs, args.defender, args.pick, args.n_search, args.seed)
-    stem = f"{args.pick}_{args.defender}_seed{ep['seed']}"
+    env = ENV_FACTORIES[args.env](seed=args.seed)
+    ep = pick_episode(env, cfg_kwargs, args.defender, args.pick, args.n_search, args.seed,
+                      env_name=args.env)
+    stem = f"{args.env}_{args.pick}_{args.defender}_seed{ep['seed']}"
     if cfg_kwargs:
         stem += '_' + '_'.join(k.replace('_enabled', '') + '0' for k in cfg_kwargs)
     out_dir = Path(args.out_dir)
