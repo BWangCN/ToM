@@ -156,3 +156,36 @@ def test_humanlike_reaction_delay():
     np.testing.assert_allclose(d.target_xy, t0)                # 8 ticks after the new state: still old
     d.step(self_state, _att(4.0, 5.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
     assert abs(d.target_xy[0] - 4.0) < 1e-6                     # 9th tick: sees it
+
+
+# ---------------- goto_reversible ----------------
+
+from sim2d.feint2.defender import goto_reversible  # noqa: E402
+from sim2d.rules import wrap_pi  # noqa: E402
+from sim2d.dynamics import step_dynamics  # noqa: E402
+
+
+def test_goto_reversible_backs_up_to_a_target_behind():
+    # facing -y, target 2 m behind (+y): reverse, do not U-turn
+    v, w = goto_reversible(_att(0.0, 11.5, -np.pi / 2, 0.0), (0.0, 13.5), H_PARAMS)
+    assert v < 0
+    assert abs(w) < 1e-6
+    # forward case unchanged
+    v, w = goto_reversible(_att(0.0, 11.5, np.pi / 2, 0.0), (0.0, 13.5), H_PARAMS)
+    assert v > 0
+
+
+def test_humanlike_reaches_hold_line_without_looping():
+    d = HumanLikeDefender(H_PARAMS, reaction_delay_s=0.0, dt=0.05)
+    d.reset()
+    st = np.array([0.0, 11.5, -np.pi / 2, 0.0, 0.0])
+    att = _att(0.0, 2.4, np.pi / 2, 5.0)
+    thetas = []
+    for _ in range(12):                      # 0.6 s
+        a = d.step(st, att, GOAL_A, GOAL_B)
+        st = step_dynamics(st, a, H_PARAMS, 0.05)
+        thetas.append(float(st[2]))
+    assert d.mode == 'hang_back'
+    assert st[1] > 13.0                      # got to the hold line (13.53) by backing up
+    assert abs(st[0]) < 0.3                  # no lateral loop
+    assert max(abs(wrap_pi(t + np.pi / 2)) for t in thetas) < np.radians(20)  # kept facing the attacker

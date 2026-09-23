@@ -704,3 +704,53 @@ The qualitative conclusion (straight loses, goal feint works, motion feint is a
 coin flip) survives; the percentages do not. Next time: hand-label each round
 (goal feint / motion feint / neither, with switch time) rather than trusting the
 sim detectors, and tune detectors to those labels.
+
+### HumanLikeDefender: reversible controller (2026-09-23)
+
+Bug found from `human_feint_win_humanlike_seed0_juke0.png`: the defender drew
+U-turn loops at its spawn. Cause: the hang-back hold line (y = 13.5 m) is 2 m
+*behind* the spawn (y = 11.5 m, facing the attacker) and `goto_normalized` is
+forward-only, so the car body turned around at 2.9–5.7 m/s (loop radius ~1 m),
+overshot, and turned around again. The human defender is holonomic and just
+steps back. Fix: `goto_reversible` in `sim2d/feint2/defender.py` (reverse when
+the target is more than 90° off the heading, speed = v_max·cos(err) floored at
+0.5, K_omega 10), used only by `HumanLikeDefender`. Tests: 55 pass.
+
+Also: `video.py --pick feint_win/juke_win` now select by the phase the attacker
+executed ('switch' / 'cut'), and a fallback is named `first`, not by the pick
+that failed (the earlier `human_feint_win_humanlike_seed0_juke0` file was a
+straight-run collision).
+
+Attacker win rate, human kinematics, humanlike defender with the reversible
+controller (200 ep ladder; 60 ep grid in brackets):
+
+| defender | straight | goal (d_switch 6 m) | goal (y 12 / 14 / 16) | motion | both |
+|---|---|---|---|---|---|
+| humanlike commit 3.5 m (before) | 86 % | 44 % | 55 % (y14) | 67 % | 53 % |
+| **humanlike commit 3.5 m (reversible)** | **18.5 % [20 %]** | **84.5 % [82 %]** | **[100 / 100 / 88 %]** | **52 % [53 %]** | 30.5 % [8 % y14] |
+| humanlike commit 5.0 m (reversible) | [42 %] | [58 %] | [12 / 17 / 17 %] | [100 %] | [100 %] |
+| humanlike commit 6.5 m (reversible) | [37 %] | [43 %] | [2 / 5 / 5 %] | [100 %] | [100 %] |
+| A. interceptor 0.4 s (unchanged) | [42 %] | [7 %] | [12 / 12 / 12 %] | [58 %] | [77 %] |
+| human data (by annotation, n tiny) | 0/4 | 5/5 goal feint | | 2/4 | 45 % overall |
+
+With the loop gone, the commit-3.5 m humanlike defender reproduces the human
+pattern for the first time: straight runs are caught, a goal feint wins, a
+motion feint is a coin flip. `ahead_m` and `hold_s` still change nothing
+(rows `c5 a3` / `c5 h0` are identical to `c5.0`): the hold-line clamp fixes
+the hang-back point and the ≥45° reversal gate never fires inside commit.
+
+Caveats:
+- "both" collapses (8–30 %): the motion feint fires 1.5 s after the goal
+  switch, right where the hang-back defender commits, and ends in collision
+  or out-of-bounds (row 3: 83/200 OOB with cut_lateral 6 m at x_half 8 m).
+  Humans do not chain the two this way; the layering needs a rule such as
+  "no motion feint once the goal switch has already opened a gap".
+- The goal feint in this arena is barely a feint: from the centre spawn the
+  two goals are only 28° apart, so the shape heading is 85–98° (near
+  straight) and `is_feint` never fires (feint_rate 0 % in row 2). The human
+  attackers swing out to x = ±4.5 m at y ≈ 12 m (40–50° headings) instead —
+  aiming beyond the fake goal's outer edge, not at its centre. Shape target
+  should be moved outward (e.g. fake goal outer corner or x = ±(goal_x +
+  half_w)) before the goal-feint numbers are trusted.
+- Figures: `logs/feint2/viz/human_feint_win_humanlike_seed4_juke0.{png,mp4}`,
+  `human_juke_win_humanlike_seed0_goal_feint0.{png,mp4}`.

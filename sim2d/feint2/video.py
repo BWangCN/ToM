@@ -69,15 +69,19 @@ def pick_episode(env, cfg_kwargs: Dict, defender_name: str, pick: str,
                    'goal_half_h': getattr(env, 'goal_half_h', None)})
         first = first or ep
         won = ep['metrics']['winner'] == 'attacker'
-        if pick == 'first':
-            return ep
-        if pick == 'win' and won:
-            return ep
-        if pick == 'juke_win' and won and ep['metrics']['is_juke']:
-            return ep
-        if pick == 'feint_win' and won and ep['metrics']['is_feint']:
+        # feint_win / juke_win go by the phase the attacker actually executed
+        # ('switch' / 'cut'), not by the observer-side detectors: in the human
+        # arena the goal-feint heading is only ~10 deg off straight, which the
+        # 25-deg is_feint cone never registers.
+        phases = set(ep['phases'])
+        matched = (pick == 'first' or (pick == 'win' and won)
+                   or (pick == 'juke_win' and won and 'cut' in phases)
+                   or (pick == 'feint_win' and won and 'switch' in phases))
+        if matched:
+            ep['pick'] = pick
             return ep
     print(f'[video] no episode matched pick={pick!r} in {n_search} seeds; using first')
+    first['pick'] = 'first'      # the file name must say what the episode is, not what was asked
     return first
 
 
@@ -182,7 +186,7 @@ def main(argv=None):
     env = ENV_FACTORIES[args.env](seed=args.seed)
     ep = pick_episode(env, cfg_kwargs, args.defender, args.pick, args.n_search, args.seed,
                       env_name=args.env)
-    stem = f"{args.env}_{args.pick}_{args.defender}_seed{ep['seed']}"
+    stem = f"{args.env}_{ep['pick']}_{args.defender}_seed{ep['seed']}"
     if cfg_kwargs:
         stem += '_' + '_'.join(k.replace('_enabled', '') + '0' for k in cfg_kwargs)
     out_dir = Path(args.out_dir)

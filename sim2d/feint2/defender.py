@@ -111,6 +111,29 @@ class InterceptDefender:
                                self.params)
 
 
+def goto_reversible(self_state, target_xy, params: dict, K_omega: float = 10.0,
+                    v_floor: float = 0.5) -> Tuple[float, float]:
+    """Holonomic-ish goto for the bicycle body: drive forward when the target is
+    within 90 deg of the heading, otherwise reverse (v < 0) with the *back* of
+    the body steered at the target. Speed is the projection v_max*cos(err),
+    floored at v_floor*v_max so Ackermann coupling never freezes the yaw.
+    The human-study defender is holonomic; this stops the car body from
+    drawing U-turn loops when its hang-back point is behind it."""
+    x, y, theta = float(self_state[0]), float(self_state[1]), float(self_state[2])
+    dx, dy = float(target_xy[0]) - x, float(target_xy[1]) - y
+    if float(np.hypot(dx, dy)) < 0.2:
+        return (0.0, 0.0)
+    desired = float(np.arctan2(dy, dx))
+    err_f = wrap_pi(desired - theta)
+    if abs(err_f) <= np.pi / 2.0:
+        sign, err = 1.0, err_f
+    else:
+        sign, err = -1.0, wrap_pi(desired - theta - np.pi)
+    omega = float(np.clip(K_omega * err, -params['omega_max'], params['omega_max']))
+    v = sign * max(float(np.cos(err)), v_floor)
+    return (v, omega / params['omega_max'])
+
+
 class HumanLikeDefender:
     """Defender fitted to the human pilot logs (sim2d/feint2/human_logs.py,
     20 rounds, 2026-09-23). Two modes:
@@ -129,6 +152,8 @@ class HumanLikeDefender:
         corrections are free; reversals are what a feint makes expensive.
 
     Both modes see the attacker `reaction_delay_s` late (observed 0.4 s).
+    Motion uses `goto_reversible` (can back up) because the human body was
+    holonomic; the forward-only `goto_normalized` made it loop.
     """
 
     def __init__(self, params: dict, ahead_m: float = 4.6, hold_line_from_goal_m: float = 8.6,
@@ -204,5 +229,4 @@ class HumanLikeDefender:
             y_t = min(max(ay + self.ahead_m, y_hold), self.goal_line_y - 1.0)
             self.target_xy = np.array([ax, y_t])
 
-        return goto_normalized(self_state, (float(self.target_xy[0]), float(self.target_xy[1])),
-                               self.params)
+        return goto_reversible(self_state, self.target_xy, self.params)
