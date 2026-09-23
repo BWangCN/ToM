@@ -55,21 +55,20 @@ Physical parameters are unchanged from `feint_experiment_design.md` §1.2:
 attacker 3.0 m/s, defender 2.0 m/s, both ω_max = 1.2 rad/s, attacker
 δ_max = 35°, L = 0.5 m, r_body = 0.25 m.
 
-### Why braking matters (kinematic fact the juke is built on)
+### Kinematics of a cut (measured 2026-09-23; corrects the original draft)
 
 Attacker Ackermann limit: `ω_limit = |v|·tan(35°)/0.5 ≈ 1.4·|v|`. For
-`v > 0.86 m/s` the global `ω_max = 1.2` binds first, so turning radius is
-simply `R = v / 1.2`:
+`v > 0.86 m/s` the global `ω_max = 1.2` binds first, so the turning *rate* is
+the same at every useful speed and only the radius `R = v/ω_max` changes
+(2.5 m at 3 m/s, 1.25 m at 1.5 m/s).
 
-| speed (m/s) | turning radius (m) |
-|---|---|
-| 3.0 | 2.5 |
-| 1.5 | 1.25 |
-| 1.0 | 0.83 |
-
-A full-speed direction change is a 2.5 m arc, not a cut. A juke therefore
-has to brake first. The defender has the same ω_max, so if it keeps its
-speed while following, its radius is too wide to track the cut.
+The draft concluded "brake first, then cut". That was wrong for this action
+space: what matters against a pursuer is lateral escape speed `v·sin(φ)`,
+and with the turn rate fixed by ω_max that scales with `v`. Braking makes
+the cut tighter but slower, and hands the interceptor the closing distance.
+Measured against `InterceptDefender` (60 ep): brake+jab+cut 3–5 % win,
+full-speed wide cut 76–85 %. Braking is only useful against a defender that
+over-commits (lunges) at short range; the knobs stay available for that.
 
 ---
 
@@ -156,32 +155,50 @@ internal `last_target`, so the same signals are available to a VLM later.
 - `shape`: desired heading = toward fake goal, blended with the true goal by
   `shape_bias` (default 1.0 = fully toward fake; sampling range [0.6, 1.0] so
   some episodes only lean rather than fully commit). Speed 0.9·v_max.
-- `switch` when any of: `commit_d > commit_thresh` (0.7), shape time
-  `> t_shape_max` (3.0 s), or `y ≥ y_switch_max`. The switch is a heading
-  target change only; the smoother produces the arc.
+- `switch` when any of: **`d_ad ≤ d_switch` (6.0 m, sampled)**,
+  `commit_d > commit_thresh` (0.7), shape time `> t_shape_max` (4.0 s), or
+  `y ≥ y_switch_max` (11 m). The switch is a heading target change only; the
+  smoother produces the arc. Distance is the primary trigger: against the
+  interception defender the payoff window is `d_ad ≈ 4–7 m` (93–97 % win
+  measured across that range), whereas time-based switching is fragile
+  (t* 1.25–1.75 s wins, 2.5 s loses) and `commit_d` (goal-based) rarely
+  fires because an interceptor never heads to a goal. `commit_d` still
+  matters against L1/L2-style goal-running defenders.
 - `commit`: heading = true goal, speed = v_max.
 - Procedural skip: with probability `p_no_goal_feint` (default 0.2) an episode
   goes straight to `commit` so the dataset also contains honest runs.
 
-### 4.6 MotionFeintFSM (the juke)
+### 4.6 MotionFeintFSM (the juke) — as implemented
 
-| phase | duration | heading target | speed target |
-|---|---|---|---|
-| `brake` | 0.20 s | unchanged | 1.5 m/s |
-| `jab` | 0.30 s (sampled ±20 %) | current heading rotated `jab_angle` (30°, sampled) toward the **jab side** | 1.5 m/s |
-| `cut` | until heading error to pass point < 10° or 0.8 s elapsed | toward pass point = defender position + `cut side` lateral offset of 1.5 m, projected 2 m ahead | 2.0 m/s → v_max ramp |
-| `recover` | 0.5 s | true goal | v_max |
+Default behaviour is a **full-speed wide cut**: on trigger the attacker turns
+toward a pass point `p_d + cut_side·cut_lateral_m·left + cut_ahead_m·fwd`
+(default 6 m to the side of the defender), holds that course until the
+defender's bearing exceeds `cut_pass_deg` (100°, i.e. the defender is
+behind) or `cut_max_s` (2.0 s), then `recover` (0.5 s toward the true goal).
 
-**Side selection** (combines both rules from the design notes):
+| phase | default | notes |
+|---|---|---|
+| `brake` | 0.0 s (off) | `brake_duration_s > 0` enables, speed `brake_speed` |
+| `jab` | 0.0 s (off) | `jab_duration_s > 0` enables, heading ± `jab_angle_deg` toward the jab side |
+| `cut` | until passed or 2.0 s | full speed, aim at pass point |
+| `recover` | 0.5 s | true goal, v_max |
 
-- `cut_side` = opposite of the defender's lateral velocity component (in the
-  attacker's body frame). If the defender is nearly stationary
-  (`|v_d| < 0.3 m/s`), `cut_side` = side of the true goal.
-- `jab_side = −cut_side`.
-- Ties broken by `rng`.
+**Side selection:** `cut_side` = opposite of the defender's lateral velocity
+in the attacker's body frame; if the defender is nearly stationary
+(`|v_d| < 0.3 m/s`), the side of the true goal; ties broken by `rng`.
+`jab_side = −cut_side` (only used when the jab is enabled).
 
-The defender's lead-pursuit (Section 5) turns the jab into a wrong-way lead,
-which is what the cut exploits.
+**Trigger** (Scheduler §4.4) plus one rule added after measurement: no juke
+for `juke_after_switch_s` (1.5 s) after a goal-feint switch. The switch is
+itself the evasive move; a juke fired on top of it re-approached the
+defender and dropped the combined win rate from 100 % to 72 %.
+
+A juke also forces `goal_state = commit` (never resume shaping afterwards).
+
+Why the jab is off by default: against a defender that re-solves the
+interception every tick (§5) a 0.3 s jab does not induce a commitment large
+enough to pay for the time it costs. Measured 5 % win with jab vs 76 %
+without. The jab/brake knobs are kept for a lunging defender model.
 
 ### 4.7 MotionSmoother (naturalness)
 
@@ -197,24 +214,29 @@ which is what the cut exploits.
 - **Per-episode parameter sampling:** every timing/angle/threshold above is
   drawn from ±20 % of its default unless noted.
 
-### 4.8 Parameter table (defaults; all sampled per episode unless fixed)
+### 4.8 Parameter table (defaults; "sampled" = ±20 % per episode)
 
 | name | default | notes |
 |---|---|---|
-| `y_switch_max` | 11.0 m | goal feint must switch before this |
+| `d_switch` | 6.0 m | sampled; primary goal-feint switch trigger |
+| `y_switch_max` | 11.0 m | sampled; fallback |
 | `commit_thresh` | 0.7 | fixed |
-| `t_shape_max` | 3.0 s | |
+| `t_shape_max` | 4.0 s | sampled; fallback |
 | `shape_bias` | U[0.6, 1.0] | |
 | `p_no_goal_feint` | 0.2 | fixed |
-| `juke_d_min / d_max` | 2.5 / 4.5 m | |
-| `juke_cone` | 40° | fixed |
-| `juke_cooldown` | 1.5 s | fixed |
+| `juke_d_min / d_max` | 2.5 / 4.5 m | sampled |
+| `juke_cone_deg` | 40° | fixed |
+| `juke_cooldown_s` | 1.5 s | fixed |
+| `juke_after_switch_s` | 1.5 s | fixed |
 | `max_jukes` | 2 | fixed |
-| `brake_speed` | 1.5 m/s | |
-| `jab_angle` | 30° | |
-| `jab_duration` | 0.30 s | |
-| `cut_lateral` | 1.5 m | |
+| `brake_duration_s` / `brake_speed` | 0.0 s / 3.0 m/s | brake off |
+| `jab_angle_deg` / `jab_duration_s` | 0° / 0.0 s | jab off |
+| `cut_lateral_m` | 6.0 m | sampled |
+| `cut_ahead_m` | 2.0 m | fixed |
+| `cut_speed` | 3.0 m/s | fixed |
+| `cut_max_s` / `cut_pass_deg` | 2.0 s / 100° | fixed |
 | `heading_rate_max` | 150°/s | fixed |
+| `tau_v` / `tau_omega` | 0.15 / 0.10 s | fixed |
 
 ---
 
@@ -286,9 +308,11 @@ Observation, reward, spawn, mirror logic, `rules.py`, `dynamics.py`,
 ### 7.1 Detectors
 - Goal feint: existing `is_feint` (heading-alignment runs A→B or B→A).
 - Juke (new, `sim2d/feint2/detectors.py::is_juke`): within any 1.0 s window
-  while `d_ad < 4.0 m`, attacker heading changes by ≥ 60° and the change is
-  sign-reversed relative to the preceding 0.3 s. Returns the time and
-  whether the defender's heading at that moment pointed to the jab side.
+  while `d_ad < 4.0 m`, attacker heading changes by ≥ 45°. With
+  `require_reversal=True` the change must also be sign-reversed relative to
+  the preceding 0.3 s (jab+cut). Returns the time, the jab side (0 when
+  there was no pre-turn) and whether the defender's heading at that moment
+  pointed to the jab side.
 - `feint_strength` (defender misposition) as before, plus `min_d_ad` and
   `time_to_goal`.
 
@@ -366,4 +390,6 @@ numbers in §2, so use Carter or rescale the arena.
 | Build in `sim2d` first; Isaac port via adapter | 2026-09-23 |
 | No edits to existing `sim2d/` files; all new code in `sim2d/feint2/`; goal-block rule disabled via `block_radius: 0.0` | 2026-09-23 |
 | Defender = closed-form interception solver (not lead pursuit); defender spawns facing the attacker via `Feint2Env` | 2026-09-23 |
-| Juke requires a brake phase (Ackermann radius argument) | 2026-09-23 |
+| ~~Juke requires a brake phase~~ → measured wrong: ω_max binds, lateral escape ∝ v; juke = full-speed wide cut, brake/jab off by default | 2026-09-23 |
+| Goal-feint switch trigger = distance to defender (`d_switch` 6 m), time/y/commit_d as fallbacks | 2026-09-23 |
+| No juke for 1.5 s after a goal switch (combined win 72 % → 100 %) | 2026-09-23 |
