@@ -70,6 +70,17 @@ Measured against `InterceptDefender` (60 ep): brake+jab+cut 3–5 % win,
 full-speed wide cut 76–85 %. Braking is only useful against a defender that
 over-commits (lunges) at short range; the knobs stay available for that.
 
+### 2.1 Human-study kinematics (added 2026-09-23)
+
+The pilot game (`tom-human-study/game.config.js`) has the **defender faster**
+(215 vs 200 px/s), holonomic instant movement, catch at 26 px, free decoy
+entry and rectangular goals. `sim2d/feint2/config.py::HUMAN_STUDY_CFG` +
+`make_human_env()` reproduce it (900 px = 24 m) and every script takes
+`--env human`. Under it the goal feint does not pay (0.5 % vs 9.5 %
+straight) and only the early wide cut does (57.5 %); see
+`rl_experiments_log.md` §Feint2 addendum. The sim2d defaults (attacker
+faster, Ackermann) remain available as `--env sim`.
+
 ---
 
 ## 3. Approach chosen
@@ -393,3 +404,5 @@ numbers in §2, so use Carter or rescale the arena.
 | ~~Juke requires a brake phase~~ → measured wrong: ω_max binds, lateral escape ∝ v; juke = full-speed wide cut, brake/jab off by default | 2026-09-23 |
 | Goal-feint switch trigger = distance to defender (`d_switch` 6 m), time/y/commit_d as fallbacks | 2026-09-23 |
 | No juke for 1.5 s after a goal switch (combined win 72 % → 100 %) | 2026-09-23 |
+| Terminology: "goal feint" / "motion feint" in prose; `juke` stays as the code identifier | 2026-09-23 |
+| Human-study kinematics added as `--env human`; defender faster + holonomic → only the motion feint pays | 2026-09-23 |

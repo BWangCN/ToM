@@ -523,3 +523,46 @@ without goal feint -> juke). Regenerate with `python -m sim2d.feint2.video`.
   rescaled arena.
 - If the human pilot defender lunges at short range, model that (dash at the
   attacker's current position for ~0.5 s inside 3 m) and re-test the jab.
+
+### Feint2 addendum — human-study kinematics (`--env human`, 2026-09-23)
+
+`/home/mkim229/tom-human-study/game.config.js` differs from the sim2d
+defaults in the direction that matters: **defender 215 px/s > attacker
+200 px/s**, holonomic instant movement (no turn limit, no inertia), catch at
+26 px, decoy goal entry is free, 160x80 px rectangular goals, both spawn on
+the centre line (attacker y=0.9, defender y=0.522). `HUMAN_STUDY_CFG` in
+`sim2d/feint2/config.py` converts this with 900 px = 24 m: speeds 5.33 /
+5.73 m/s, omega_max 30 rad/s, catch 0.69 m, arena x in [-8, 8], goals at
+(±4.8, 22.1). Attacker overrides in `HUMAN_FEINT_CFG` (speeds, near-instant
+smoother, motion-feint window 4-7 m).
+
+Ladder (200 ep, `InterceptDefender` reaction delay 0.2 s):
+
+| row | attacker | att win | note |
+|---|---|---|---|
+| 1 | straight | 9.5 % | |
+| 2 | goal feint only (`d_switch` 6 m) | 0.5 % | worse than straight |
+| 3 | motion feint only (cut at 4-7 m) | 57.5 % | juke detected 47.5 % |
+| 4 | both | 65.5 % | cut fires from the shaping diagonal, before the switch |
+| 5a | both vs L1 | 81 % | |
+| 5b | both vs L2rule | 93.5 % | |
+
+Defender reaction-delay sweep (60 ep): straight 7 → 50 % as delay goes
+0.2 → 1.0 s; goal feint (switch 4/6 m) 0 → 13 %; goal feint (switch 8 m,
+i.e. almost immediately) 2 → 33 %; motion feint (4-7 m) 53-60 % flat.
+
+Reading: with a faster, holonomic, re-planning defender the goal feint's
+"send the defender the wrong way" has no physical commitment cost to cash
+in, so every metre spent toward the decoy is simply lost. What still works
+is the timing exploit: a hard cut in front of the defender misplaces its
+interception point for one reaction delay, and once past, the 7.5 % speed
+edge is not enough to close the gap before the goal. Deception value in the
+human game is therefore reaction delay x closing speed, not turning radius.
+Spawn separation (9 m) closes in ~0.8 s, so there is room for exactly one
+such move per round. Human defenders are presumably far from
+interception-optimal (heuristic positioning, 0.3-0.5 s latency); the human
+round logs (`.traj.json`) are needed to fit a defender model before the
+goal feint can be judged under this setting.
+
+Figures: `logs/feint2/viz/human_juke_win_intercept_seed0_goal_feint0.{png,mp4}`.
+Rerun: `python -m sim2d.feint2.sanity --env human --rows all --episodes 200`.

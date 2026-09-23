@@ -77,6 +77,11 @@ HUMAN_FEINT_CFG = {
     'heading_rate_max_deg': 720.0,
     'tau_v': 0.05,
     'tau_omega': 0.05,
+    # Measured 2026-09-23 vs InterceptDefender(delay 0.2 s): the wide cut
+    # must start earlier here (closing speed ~11 m/s): 4-7 m gives 57 % win
+    # vs 0 % at 2.5-4.5 m and 7 % for a straight run.
+    'juke_d_min': 4.0,
+    'juke_d_max': 7.0,
 }
 
 
