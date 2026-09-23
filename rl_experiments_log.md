@@ -439,3 +439,87 @@ Feint rate 100% across all 15 variants. Key findings:
 ## Cross-run notes / lessons
 
 (Add patterns observed across multiple runs here.)
+
+---
+
+## Feint2: rule-based two-layer feint attacker vs InterceptDefender — 2026-09-23
+
+Spec: `docs/superpowers/specs/2026-09-23-rule-based-two-layer-feint-design.md`
+Plan: `docs/superpowers/plans/2026-09-23-rule-based-two-layer-feint.md`
+Code: `sim2d/feint2/` (no existing sim2d files modified; 46 pytest tests)
+Rules: catch-based (collision 0.5 m), goal-block rule off (`block_radius: 0.0`),
+timeout 30 s, defender spawns facing the attacker (`Feint2Env`).
+Run: `python -m sim2d.feint2.sanity --rows all --episodes 200` and
+`--rows none --sweep all --episodes 100` (env_isaaclab conda env).
+
+### Ladder (200 ep, seed 0)
+
+| row | attacker | defender | att win | feint rate | juke rate | mean min d_ad | pass? |
+|---|---|---|---|---|---|---|---|
+| 1 | straight | Intercept | 18.0 % | 0 % | 0 % | 0.64 | <= 30 % : yes |
+| 2 | goal feint only | Intercept | 98.5 % | 100 % | 4.5 % | 0.82 | > row1 & feint >= 70 % : yes |
+| 3 | juke only | Intercept | 81.5 % | 65 % | 69 % | 0.79 | > row1 & juke >= 50 % : yes |
+| 4 | both (default cfg) | Intercept | 94.0 % | 92 % | 19 % | 0.81 | >= row2 : **no** (see analysis) |
+| 5a | both | L1 | 99.5 % | 85.5 % | 24 % | 3.29 | n/a |
+| 5b | both | L2rule | 91.5 % | 78.5 % | 5.5 % | 1.95 | n/a |
+
+### Sweeps (100 ep each, one layer at a time)
+
+- goal feint only, `d_switch` {3.0, 4.5, 6.0, 7.5, 9.0} m: win = 7, 95, 97, 68, 42 %.
+  Sharp payoff window 4.5–6 m: switch too late (3 m) and the turn itself
+  gets caught; too early (>= 7.5 m) and the interceptor re-plans in time.
+- goal feint only, `y_switch_max` {8, 10, 12, 14}: win = 97 % flat (the distance
+  trigger always fires first; y is a dead fallback in this env).
+- juke only, `juke_d_max` {3.5, 4.5, 5.5} m: win = 52, 85, 90 %. Earlier is better.
+- juke only, `cut_lateral_m` {1.5, 3, 4.5, 6, 8}: win = 28, 74, 84, 85, 85 %.
+  Saturates at ~4.5 m; a narrow cut (1.5 m) barely beats straight.
+- juke only with a 0.2 s brake phase, `brake_speed` {1.0, 1.5, 2.0, 3.0}:
+  win = 61, 61, 60, 56 % vs 85 % with no brake phase. Braking costs ~25 pp
+  regardless of how hard you brake.
+
+### Analysis
+
+1. The design draft's "brake then cut" was wrong for this action space.
+   `omega_max` (1.2 rad/s), not the steering angle, limits the turn at every
+   useful speed, so turn *rate* is fixed and lateral escape speed
+   `v·sin(phi)` scales with `v`. A slower cut is tighter but strictly
+   slower to get out of the interceptor's path. Against a defender that
+   re-solves the interception every tick, a 0.3 s jab (5 % win) or a brake
+   (-25 pp) only donate closing distance. The effective close-range move is
+   a full-speed wide cut away from the defender's lateral motion, held until
+   the defender is behind. brake/jab remain as knobs for a lunging defender.
+2. Against a pure interceptor the goal feint is really "induce lateral
+   momentum toward the fake side, then reverse at 4.5–6 m". Goal-based
+   commitment (`commit_d`) never fires because the interceptor never heads
+   to a goal; distance to the defender is the operative trigger. Time-based
+   switching works only in a narrow band (t* 1.25–1.75 s).
+3. Row 4 < row 2 because the default config skips the goal feint in 20 % of
+   episodes (`p_no_goal_feint`) so the dataset also contains honest runs;
+   those episodes fall back to the juke (81.5 %). With `p_no_goal_feint=0`
+   the combined attacker matches row 2 (100 % in a 80-ep check). A juke
+   fired right after a goal switch *hurts* (72 % vs 100 %), hence
+   `juke_after_switch_s = 1.5`.
+4. Defender lessons: "stand 3 m ahead of the attacker" and "lead pursuit
+   0.3 s" both lose to a straight attacker (83–91 % attacker win) because
+   they chase a point receding at 3 m/s with a 2 m/s car; the closed-form
+   interception point gives 17–18 %. The defender must also spawn facing
+   the attacker (sim2d default faces +y): otherwise the U-turn alone costs
+   2.6 s and the straight attacker wins 52 %.
+5. `is_feint` fires on 65 % of juke-only episodes: a wide cut swings the
+   heading through the other goal's direction for > 12 ticks. Use
+   `is_juke` (close-range turn) to tell the two apart, not `is_feint` alone.
+
+### Figures / videos
+
+`logs/feint2/viz/feint_win_intercept_seed2_juke0.{png,mp4}` (goal feint only),
+`logs/feint2/viz/juke_win_intercept_seed1_goal_feint0.{png,mp4}` (juke only),
+`logs/feint2/viz/juke_win_intercept_seed111.{png,mp4}` (default cfg, episode
+without goal feint -> juke). Regenerate with `python -m sim2d.feint2.video`.
+
+### Next
+
+- Isaac port: `IsaacToM/control/scripted_feint.py` adapter + catch termination
+  in `isaac_env/runner.py`; JetBot wheel cap (~0.4 m/s) will need Carter or a
+  rescaled arena.
+- If the human pilot defender lunges at short range, model that (dash at the
+  attacker's current position for ~0.5 s inside 3 m) and re-test the jab.

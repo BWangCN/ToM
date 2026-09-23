@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status (2026-09-23):** All 8 tasks executed and committed on branch `MY`. Deviations from the plan are recorded inline under Task 2 and in the spec's "as implemented" sections (defender = interception solver; juke = full-speed wide cut, brake/jab off; goal switch triggered by distance).
+
 **Goal:** A hand-coded attacker that performs a goal feint (fake goal → true goal) and a close-range juke (brake → jab → cut → recover) against a catch-based intercepting defender, with detectors, a sanity ladder, and a phase-coloured video, all inside a new package `sim2d/feint2/`.
 
 **Architecture:** `TwoLayerFeintAttacker` is a per-tick controller returning normalised `(v, ω)` like every policy in `sim2d/rules.py`. Inside: a Scheduler computes `(t_remain, t_need, d_ad, closing, bearing_d, commit_d)` from observations; a `GoalFeintFSM` (shape → switch → commit) and a `MotionFeintFSM` (idle → brake → jab → cut → recover) pick a heading/speed target; a `MotionSmoother` rate-limits the heading target, couples speed to curvature, and applies first-order actuator lag. `InterceptDefender` is the catch-based test opponent. No existing file under `sim2d/` is modified.

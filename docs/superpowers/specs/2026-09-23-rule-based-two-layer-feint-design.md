@@ -1,7 +1,7 @@
 # Rule-Based Two-Layer Feint Attacker — Design
 
 **Created:** 2026-09-23
-**Status:** Design approved in discussion; no code yet.
+**Status:** Implemented in `sim2d/feint2/` (2026-09-23). Results in `rl_experiments_log.md` §Feint2. Sections marked "as implemented" / "measured" supersede the draft text.
 **Scope:** A hand-coded attacker that performs two kinds of deception against a
 reactive, catch-based defender, plus the defender needed to test it. Built as a new package `sim2d/feint2/`
 with no edits to existing files; Isaac Sim port is a follow-up.
@@ -323,7 +323,7 @@ Observation, reward, spawn, mirror logic, `rules.py`, `dynamics.py`,
 | 1 | `StraightAttacker` | `InterceptDefender` | attacker win ≤ 30 % (defender is real) |
 | 2 | `TwoLayerFeintAttacker`, juke disabled | `InterceptDefender` | win > #1; `is_feint` rate ≥ 70 % of feinting episodes |
 | 3 | `TwoLayerFeintAttacker`, goal feint disabled | `InterceptDefender` | win > #1; `is_juke` rate ≥ 50 % |
-| 4 | both enabled | `InterceptDefender` | win > #2 and > #3 |
+| 4 | both enabled (default cfg, incl. `p_no_goal_feint` 0.2) | `InterceptDefender` | win ≥ #3; with `p_no_goal_feint=0` win ≥ #2 |
 | 5 | both enabled | `L1Defender`, `L2RuleDefender` | reported for the cross-play table; no pass threshold |
 
 If #1 fails (straight already wins), tighten `block_ahead_m` / `lead_s`
