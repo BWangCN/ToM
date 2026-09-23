@@ -109,3 +109,86 @@ class InterceptDefender:
 
         return goto_normalized(self_state, (float(self.target_xy[0]), float(self.target_xy[1])),
                                self.params)
+
+
+class HumanLikeDefender:
+    """Defender fitted to the human pilot logs (sim2d/feint2/human_logs.py,
+    20 rounds, 2026-09-23). Two modes:
+
+    hang_back (d_ad > commit_dist_m):
+        stand `ahead_m` in front of the attacker on the goal side and
+        shadow its x, but never retreat past `hold_line_from_goal_m` below
+        the goal line. This reproduces the observed "move back to gain
+        time" + guard-the-line behaviour (defender median 4.6 m ahead of the
+        attacker, 8.6 m below the goal line).
+    commit (d_ad <= commit_dist_m):
+        drive at the attacker's interception point and HOLD that heading
+        target for `hold_s` before re-evaluating (observed commanded-
+        direction hold ~0.7 s). This is the decision latency a feint exploits.
+
+    Both modes see the attacker `reaction_delay_s` late (observed 0.4 s).
+    """
+
+    def __init__(self, params: dict, ahead_m: float = 4.6, hold_line_from_goal_m: float = 8.6,
+                 commit_dist_m: float = 3.5, hold_s: float = 0.7, reaction_delay_s: float = 0.4,
+                 goal_line_y: float = (900 - 70) * 24.0 / 900.0, dt: float = 1.0 / 20.0):
+        self.params = params
+        self.ahead_m = float(ahead_m)
+        self.hold_line_from_goal_m = float(hold_line_from_goal_m)
+        self.commit_dist_m = float(commit_dist_m)
+        self.hold_s = float(hold_s)
+        self.goal_line_y = float(goal_line_y)
+        self.dt = float(dt)
+        self.delay_steps = int(round(float(reaction_delay_s) / dt))
+        self._buf: deque = deque(maxlen=self.delay_steps + 1)
+        self.last_target: Optional[str] = None
+        self.mode: str = 'hang_back'
+        self.target_xy: np.ndarray = np.zeros(2)
+        self._commit_target: Optional[np.ndarray] = None
+        self._commit_until: float = -1.0
+        self._t: float = 0.0
+
+    def reset(self):
+        self._buf.clear()
+        self.last_target = None
+        self.mode = 'hang_back'
+        self.target_xy = np.zeros(2)
+        self._commit_target = None
+        self._commit_until = -1.0
+        self._t = 0.0
+
+    def step(self, self_state, attacker_state, goal_A, goal_B) -> Tuple[float, float]:
+        self._buf.append(np.asarray(attacker_state, dtype=float).copy())
+        obs = self._buf[0]
+        ax, ay, atheta, av = float(obs[0]), float(obs[1]), float(obs[2]), float(obs[3])
+        p_a = np.array([ax, ay])
+        v_a = av * np.array([np.cos(atheta), np.sin(atheta)])
+        gA = np.asarray(goal_A, dtype=float)
+        gB = np.asarray(goal_B, dtype=float)
+        p_d = np.asarray(self_state[:2], dtype=float)
+
+        pred = p_a + v_a * 1.5
+        self.last_target = 'A' if np.linalg.norm(pred - gA) <= np.linalg.norm(pred - gB) else 'B'
+
+        d_ad = float(np.linalg.norm(p_d - p_a))
+        t = self._t
+        self._t += self.dt
+
+        if self._commit_target is not None and t < self._commit_until:
+            self.mode = 'commit'
+            self.target_xy = self._commit_target
+        elif d_ad <= self.commit_dist_m:
+            self.mode = 'commit'
+            sol = intercept_point(p_a, v_a, p_d, self.params['v_max'])
+            self._commit_target = sol[0] if sol is not None else p_a.copy()
+            self._commit_until = t + self.hold_s
+            self.target_xy = self._commit_target
+        else:
+            self.mode = 'hang_back'
+            self._commit_target = None
+            y_hold = self.goal_line_y - self.hold_line_from_goal_m
+            y_t = min(max(ay + self.ahead_m, y_hold), self.goal_line_y - 1.0)
+            self.target_xy = np.array([ax, y_t])
+
+        return goto_normalized(self_state, (float(self.target_xy[0]), float(self.target_xy[1])),
+                               self.params)

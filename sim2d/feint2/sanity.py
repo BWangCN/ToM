@@ -29,7 +29,7 @@ if str(_ROOT) not in sys.path:
 from sim2d.rules import StraightAttacker, L1Defender, L2RuleDefender  # noqa: E402
 from sim2d.feint2.config import LOG_DIR, ENV_FACTORIES, FEINT_CFG_OVERRIDES, make_env  # noqa: E402
 from sim2d.feint2.attacker import FeintConfig, TwoLayerFeintAttacker  # noqa: E402
-from sim2d.feint2.defender import InterceptDefender  # noqa: E402
+from sim2d.feint2.defender import InterceptDefender, HumanLikeDefender  # noqa: E402
 from sim2d.feint2.detectors import episode_metrics  # noqa: E402
 from sim2d.feint2.rollout import run_batch, summarize  # noqa: E402
 
@@ -66,21 +66,30 @@ def _att(cfg_kwargs: Dict, seed: int = 0):
     return make
 
 
+DEFENDERS = {
+    'intercept': lambda env: InterceptDefender(env.defender_params, dt=env.dt),
+    'intercept_d04': lambda env: InterceptDefender(env.defender_params, dt=env.dt, reaction_delay_s=0.4),
+    'humanlike': lambda env: HumanLikeDefender(env.defender_params, dt=env.dt,
+                                               goal_line_y=float(env.goal_A[1])),
+}
+_DEF_NAME = 'intercept'
+
+
 def _intercept(env):
-    return InterceptDefender(env.defender_params, dt=env.dt)
+    return DEFENDERS[_DEF_NAME](env)
 
 
 LADDER = [
-    ('row1_straight_vs_intercept',
+    ('row1_straight_vs_defender',
      lambda env: StraightAttacker(env.attacker_params), _intercept,
      'expect attacker_win <= 0.30'),
-    ('row2_goalfeint_vs_intercept',
+    ('row2_goalfeint_vs_defender',
      _att(dict(juke_enabled=False, p_no_goal_feint=0.0)), _intercept,
      'expect win > row1 and feint_rate >= 0.70'),
-    ('row3_juke_vs_intercept',
+    ('row3_motionfeint_vs_defender',
      _att(dict(goal_feint_enabled=False)), _intercept,
      'expect win > row1 and juke_rate >= 0.50'),
-    ('row4_both_vs_intercept',
+    ('row4_both_vs_defender',
      _att(dict()), _intercept,
      'expect win >= row2 and >= row3'),
     ('row5a_both_vs_L1',
@@ -155,12 +164,16 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument('--env', default='sim', choices=list(ENV_FACTORIES),
                     help="'sim' = ToM sim2d params (attacker faster); "
                          "'human' = tom-human-study params (defender faster, holonomic)")
+    ap.add_argument('--defender', default='intercept', choices=list(DEFENDERS),
+                    help="test defender for rows 1-4 and sweeps: ideal interceptor (0.2 s delay), "
+                         "interceptor with the human 0.4 s delay, or the behaviour-fitted HumanLikeDefender")
     ap.add_argument('--out', default=None)
     args = ap.parse_args(argv)
-    global _ENV_NAME
+    global _ENV_NAME, _DEF_NAME
     _ENV_NAME = args.env
+    _DEF_NAME = args.defender
     if args.out is None:
-        args.out = str(LOG_DIR / f'sanity_results_{args.env}.json')
+        args.out = str(LOG_DIR / f'sanity_results_{args.env}_{args.defender}.json')
 
     if args.rows == 'all':
         rows = [1, 2, 3, 4, 5]

@@ -93,3 +93,58 @@ def test_straight_attacker_is_mostly_caught():
     s = summarize(eps)
     assert s['attacker_win_rate'] <= 0.30, s
     assert s['outcomes'].get('collision', 0) > 0, s
+
+
+# ---------------- HumanLikeDefender ----------------
+
+from sim2d.feint2.defender import HumanLikeDefender  # noqa: E402
+
+H_PARAMS = {'v_max': 5.733, 'omega_max': 30.0, 'delta_max': np.radians(85), 'L': 0.5}
+GOAL_LINE = (900 - 70) * 24.0 / 900.0      # 22.13
+
+
+def test_humanlike_hangs_back_ahead_of_attacker():
+    d = HumanLikeDefender(H_PARAMS, reaction_delay_s=0.0)
+    d.reset()
+    # attacker far below: target is the hold line, not attacker + ahead
+    d.step(_att(0.0, 11.5, -np.pi / 2, 0.0), _att(1.0, 2.4, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    assert d.mode == 'hang_back'
+    np.testing.assert_allclose(d.target_xy, [1.0, GOAL_LINE - 8.6], atol=1e-6)
+    # attacker closer: target rises to ahead_m in front of it (retreat), shadowing x
+    d.step(_att(0.0, 13.5, -np.pi / 2, 0.0), _att(-2.0, 9.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    assert d.mode == 'hang_back'                 # d_ad = 4.9 > commit_dist 3.5
+    np.testing.assert_allclose(d.target_xy, [-2.0, 13.6], atol=1e-6)
+    # never past 1 m below the goal line
+    d.step(_att(0.0, 20.0, -np.pi / 2, 0.0), _att(0.0, 19.5, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    assert d.mode == 'commit' or d.target_xy[1] <= GOAL_LINE - 1.0 + 1e-9
+
+
+def test_humanlike_commits_and_holds():
+    d = HumanLikeDefender(H_PARAMS, reaction_delay_s=0.0, commit_dist_m=3.5, hold_s=0.7, dt=0.05)
+    d.reset()
+    d.step(_att(0.0, 13.0, -np.pi / 2, 0.0), _att(0.0, 10.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    assert d.mode == 'commit'
+    first = d.target_xy.copy()
+    # attacker jumps sideways: within the hold the target must not change
+    for _ in range(10):
+        d.step(_att(0.0, 13.0, -np.pi / 2, 0.0), _att(3.0, 10.5, 0.0, 5.0), GOAL_A, GOAL_B)
+    np.testing.assert_allclose(d.target_xy, first)
+    # after 0.7 s (14 ticks total) it re-evaluates
+    for _ in range(4):
+        d.step(_att(0.0, 13.0, -np.pi / 2, 0.0), _att(3.0, 10.5, 0.0, 5.0), GOAL_A, GOAL_B)
+    assert np.linalg.norm(d.target_xy - first) > 0.5
+
+
+def test_humanlike_reaction_delay():
+    d = HumanLikeDefender(H_PARAMS, reaction_delay_s=0.4, dt=0.05)   # 8 ticks
+    d.reset()
+    self_state = _att(0.0, 13.5, -np.pi / 2, 0.0)
+    d.step(self_state, _att(0.0, 5.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    t0 = d.target_xy.copy()
+    for _ in range(7):
+        d.step(self_state, _att(4.0, 5.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    np.testing.assert_allclose(d.target_xy, t0)                # still the old x
+    d.step(self_state, _att(4.0, 5.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    np.testing.assert_allclose(d.target_xy, t0)                # 8 ticks after the new state: still old
+    d.step(self_state, _att(4.0, 5.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    assert abs(d.target_xy[0] - 4.0) < 1e-6                     # 9th tick: sees it

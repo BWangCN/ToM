@@ -26,7 +26,7 @@ if str(_ROOT) not in sys.path:
 from sim2d.rules import L1Defender, L2RuleDefender  # noqa: E402
 from sim2d.feint2.config import LOG_DIR, ENV_FACTORIES, FEINT_CFG_OVERRIDES, make_env  # noqa: E402
 from sim2d.feint2.attacker import FeintConfig, TwoLayerFeintAttacker  # noqa: E402
-from sim2d.feint2.defender import InterceptDefender  # noqa: E402
+from sim2d.feint2.defender import InterceptDefender, HumanLikeDefender  # noqa: E402
 from sim2d.feint2.detectors import episode_metrics  # noqa: E402
 from sim2d.feint2.rollout import run_episode  # noqa: E402
 
@@ -40,6 +40,10 @@ GOAL_RADIUS = 2.0
 def _make_defender(name: str, env):
     if name == 'intercept':
         return InterceptDefender(env.defender_params, dt=env.dt)
+    if name == 'intercept_d04':
+        return InterceptDefender(env.defender_params, dt=env.dt, reaction_delay_s=0.4)
+    if name == 'humanlike':
+        return HumanLikeDefender(env.defender_params, dt=env.dt, goal_line_y=float(env.goal_A[1]))
     if name == 'L1':
         return L1Defender(env.defender_params, horizon_s=1.5, switch_dwell=6)
     if name == 'L2':
@@ -159,7 +163,7 @@ def animate_episode(ep: Dict, out_mp4: Path, fps: int = 20, trail: int = 40) -> 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--pick', default='juke_win', choices=['first', 'win', 'juke_win', 'feint_win'])
-    ap.add_argument('--defender', default='intercept', choices=['intercept', 'L1', 'L2'])
+    ap.add_argument('--defender', default='intercept', choices=['intercept', 'intercept_d04', 'humanlike', 'L1', 'L2'])
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--n-search', type=int, default=200)
     ap.add_argument('--out-dir', default=str(LOG_DIR / 'viz'))

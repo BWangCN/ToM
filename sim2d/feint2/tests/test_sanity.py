@@ -18,8 +18,8 @@ def test_cli_writes_json(tmp_path):
     out = tmp_path / 'res.json'
     sanity.main(['--rows', '1', '--episodes', '3', '--out', str(out)])
     data = json.loads(out.read_text())
-    assert 'row1_straight_vs_intercept' in data
-    assert data['row1_straight_vs_intercept']['n_episodes'] == 3
+    assert 'row1_straight_vs_defender' in data
+    assert data['row1_straight_vs_defender']['n_episodes'] == 3
 
 
 def test_sweep_brake(tmp_path):
