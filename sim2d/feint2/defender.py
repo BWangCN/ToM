@@ -31,7 +31,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from sim2d.rules import goto_normalized  # noqa: E402
+from sim2d.rules import goto_normalized, wrap_pi  # noqa: E402
 
 
 def intercept_point(p_a: np.ndarray, v_a: np.ndarray, p_d: np.ndarray,
@@ -122,21 +122,25 @@ class HumanLikeDefender:
         time" + guard-the-line behaviour (defender median 4.6 m ahead of the
         attacker, 8.6 m below the goal line).
     commit (d_ad <= commit_dist_m):
-        drive at the attacker's interception point and HOLD that heading
-        target for `hold_s` before re-evaluating (observed commanded-
-        direction hold ~0.7 s). This is the decision latency a feint exploits.
+        drive at the attacker's interception point, re-solved every tick,
+        BUT a change of the commanded direction by >= `reversal_deg` is only
+        accepted `hold_s` after the previous accepted change (observed
+        commanded-direction hold ~0.7 s between >=45° changes). Small
+        corrections are free; reversals are what a feint makes expensive.
 
     Both modes see the attacker `reaction_delay_s` late (observed 0.4 s).
     """
 
     def __init__(self, params: dict, ahead_m: float = 4.6, hold_line_from_goal_m: float = 8.6,
-                 commit_dist_m: float = 3.5, hold_s: float = 0.7, reaction_delay_s: float = 0.4,
+                 commit_dist_m: float = 3.5, hold_s: float = 0.7, reversal_deg: float = 45.0,
+                 reaction_delay_s: float = 0.4,
                  goal_line_y: float = (900 - 70) * 24.0 / 900.0, dt: float = 1.0 / 20.0):
         self.params = params
         self.ahead_m = float(ahead_m)
         self.hold_line_from_goal_m = float(hold_line_from_goal_m)
         self.commit_dist_m = float(commit_dist_m)
         self.hold_s = float(hold_s)
+        self.reversal_rad = float(np.radians(reversal_deg))
         self.goal_line_y = float(goal_line_y)
         self.dt = float(dt)
         self.delay_steps = int(round(float(reaction_delay_s) / dt))
@@ -144,8 +148,8 @@ class HumanLikeDefender:
         self.last_target: Optional[str] = None
         self.mode: str = 'hang_back'
         self.target_xy: np.ndarray = np.zeros(2)
-        self._commit_target: Optional[np.ndarray] = None
-        self._commit_until: float = -1.0
+        self._commit_dir: Optional[float] = None      # accepted commanded direction (rad)
+        self._commit_t: float = -1e9                   # time it was accepted
         self._t: float = 0.0
 
     def reset(self):
@@ -153,8 +157,8 @@ class HumanLikeDefender:
         self.last_target = None
         self.mode = 'hang_back'
         self.target_xy = np.zeros(2)
-        self._commit_target = None
-        self._commit_until = -1.0
+        self._commit_dir = None
+        self._commit_t = -1e9
         self._t = 0.0
 
     def step(self, self_state, attacker_state, goal_A, goal_B) -> Tuple[float, float]:
@@ -174,18 +178,28 @@ class HumanLikeDefender:
         t = self._t
         self._t += self.dt
 
-        if self._commit_target is not None and t < self._commit_until:
-            self.mode = 'commit'
-            self.target_xy = self._commit_target
-        elif d_ad <= self.commit_dist_m:
+        if d_ad <= self.commit_dist_m:
             self.mode = 'commit'
             sol = intercept_point(p_a, v_a, p_d, self.params['v_max'])
-            self._commit_target = sol[0] if sol is not None else p_a.copy()
-            self._commit_until = t + self.hold_s
-            self.target_xy = self._commit_target
+            want = sol[0] if sol is not None else p_a.copy()
+            dvec = want - p_d
+            want_dir = float(np.arctan2(dvec[1], dvec[0])) if np.linalg.norm(dvec) > 1e-6 else self._commit_dir
+            if want_dir is None:
+                self.target_xy = want
+            elif (self._commit_dir is None
+                    or abs(wrap_pi(want_dir - self._commit_dir)) < self.reversal_rad
+                    or t - self._commit_t >= self.hold_s):
+                # small correction, or the hold has expired: accept the new direction
+                if self._commit_dir is None or abs(wrap_pi(want_dir - self._commit_dir)) >= self.reversal_rad:
+                    self._commit_t = t
+                self._commit_dir = want_dir
+                self.target_xy = want
+            else:
+                # reversal requested inside the hold: keep going the committed way
+                self.target_xy = p_d + 3.0 * np.array([np.cos(self._commit_dir), np.sin(self._commit_dir)])
         else:
             self.mode = 'hang_back'
-            self._commit_target = None
+            self._commit_dir = None
             y_hold = self.goal_line_y - self.hold_line_from_goal_m
             y_t = min(max(ay + self.ahead_m, y_hold), self.goal_line_y - 1.0)
             self.target_xy = np.array([ax, y_t])

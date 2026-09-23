@@ -119,20 +119,28 @@ def test_humanlike_hangs_back_ahead_of_attacker():
     assert d.mode == 'commit' or d.target_xy[1] <= GOAL_LINE - 1.0 + 1e-9
 
 
-def test_humanlike_commits_and_holds():
+def test_humanlike_commits_and_holds_against_reversals():
     d = HumanLikeDefender(H_PARAMS, reaction_delay_s=0.0, commit_dist_m=3.5, hold_s=0.7, dt=0.05)
     d.reset()
-    d.step(_att(0.0, 13.0, -np.pi / 2, 0.0), _att(0.0, 10.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    p_d = _att(0.0, 13.0, -np.pi / 2, 0.0)
+    d.step(p_d, _att(0.0, 10.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
     assert d.mode == 'commit'
-    first = d.target_xy.copy()
-    # attacker jumps sideways: within the hold the target must not change
+    first_dir = np.arctan2(*(d.target_xy - p_d[:2])[::-1])
+    # attacker now to the right, moving right: the wanted direction reverses (>=45 deg)
     for _ in range(10):
-        d.step(_att(0.0, 13.0, -np.pi / 2, 0.0), _att(3.0, 10.5, 0.0, 5.0), GOAL_A, GOAL_B)
-    np.testing.assert_allclose(d.target_xy, first)
-    # after 0.7 s (14 ticks total) it re-evaluates
+        d.step(p_d, _att(2.0, 10.8, 0.0, 5.0), GOAL_A, GOAL_B)
+    held_dir = np.arctan2(*(d.target_xy - p_d[:2])[::-1])
+    assert abs(held_dir - first_dir) < 1e-6                     # still the committed direction
     for _ in range(4):
-        d.step(_att(0.0, 13.0, -np.pi / 2, 0.0), _att(3.0, 10.5, 0.0, 5.0), GOAL_A, GOAL_B)
-    assert np.linalg.norm(d.target_xy - first) > 0.5
+        d.step(p_d, _att(2.0, 10.8, 0.0, 5.0), GOAL_A, GOAL_B)
+    new_dir = np.arctan2(*(d.target_xy - p_d[:2])[::-1])
+    assert abs(new_dir - first_dir) > np.radians(45)           # hold expired: reversal accepted
+    # a small correction is accepted immediately
+    d2 = HumanLikeDefender(H_PARAMS, reaction_delay_s=0.0, commit_dist_m=3.5, hold_s=0.7, dt=0.05)
+    d2.reset()
+    d2.step(p_d, _att(0.0, 10.0, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    d2.step(p_d, _att(0.4, 10.2, np.pi / 2, 5.0), GOAL_A, GOAL_B)
+    assert d2.target_xy[0] > 0.1
 
 
 def test_humanlike_reaction_delay():
