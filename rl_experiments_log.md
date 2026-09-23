@@ -511,10 +511,14 @@ Run: `python -m sim2d.feint2.sanity --rows all --episodes 200` and
 
 ### Figures / videos
 
-`logs/feint2/viz/feint_win_intercept_seed2_juke0.{png,mp4}` (goal feint only),
-`logs/feint2/viz/juke_win_intercept_seed1_goal_feint0.{png,mp4}` (juke only),
-`logs/feint2/viz/juke_win_intercept_seed111.{png,mp4}` (default cfg, episode
-without goal feint -> juke). Regenerate with `python -m sim2d.feint2.video`.
+Sim-env (attacker-faster, Ackermann) videos were deleted on 2026-09-23 when
+the setting was superseded by the human kinematics; `logs/feint2/viz/` now
+holds only `human_*` files. Numbers for this section live in
+`logs/feint2/sanity_results_sim_intercept.json` and
+`logs/feint2/sweeps_sim_intercept.json` (renamed from `sanity_results.json` /
+`sweeps.json`). Regenerate the figures with
+`python -m sim2d.feint2.video --env sim --defender intercept --pick feint_win --no-juke --seed 2`,
+`... --pick juke_win --no-goal-feint --seed 1`, `... --pick juke_win --seed 111`.
 
 ### Next
 
@@ -565,6 +569,7 @@ round logs (`.traj.json`) are needed to fit a defender model before the
 goal feint can be judged under this setting.
 
 Figures: `logs/feint2/viz/human_juke_win_intercept_seed0_goal_feint0.{png,mp4}`.
+Numbers: `logs/feint2/sanity_results_human_intercept.json` (renamed from `sanity_results_human.json`).
 Rerun: `python -m sim2d.feint2.sanity --env human --rows all --episodes 200`.
 
 ### Human pilot logs analysed (2026-09-23) — `sim2d/feint2/human_logs.py`
