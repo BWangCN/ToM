@@ -58,18 +58,25 @@ class FeintConfig:
     juke_d_max: float = 4.5             # sampled
     juke_cone_deg: float = 40.0
     juke_cooldown_s: float = 1.5
+    juke_after_switch_s: float = 1.5    # no juke this long after a goal-feint switch
     max_jukes: int = 2
     stationary_defender_speed: float = 0.3
-    # juke phases
-    brake_duration_s: float = 0.20
-    brake_speed: float = 1.5            # sampled
-    jab_angle_deg: float = 30.0         # sampled
-    jab_duration_s: float = 0.30        # sampled
-    cut_lateral_m: float = 1.5          # sampled
+    # juke phases. Measured (2026-09-23) against InterceptDefender: braking
+    # and a jab only cost time (omega_max, not steering angle, limits the
+    # turn, so lateral escape speed scales with v). The effective close-range
+    # move is a full-speed WIDE cut away from the defender's lateral motion,
+    # held until the defender is behind, then recover to the goal
+    # (76 % win vs 12 % straight). brake/jab remain available as knobs
+    # (set brake_duration_s / jab_duration_s > 0) for defenders that lunge.
+    brake_duration_s: float = 0.0
+    brake_speed: float = 3.0            # sampled
+    jab_angle_deg: float = 0.0          # sampled
+    jab_duration_s: float = 0.0         # sampled
+    cut_lateral_m: float = 6.0          # sampled
     cut_ahead_m: float = 2.0
-    cut_speed: float = 2.0
-    cut_max_s: float = 1.0
-    cut_done_deg: float = 10.0
+    cut_speed: float = 3.0
+    cut_max_s: float = 2.0
+    cut_pass_deg: float = 100.0         # cut ends once defender bearing exceeds this
     recover_duration_s: float = 0.5
     # smoother
     heading_rate_max_deg: float = 150.0
@@ -146,7 +153,8 @@ class MotionSmoother:
 
         err = wrap_pi(self.theta_cmd - theta)
         omega_des = float(np.clip(cfg.k_heading * err, -p['omega_max'], p['omega_max']))
-        v_des = max(0.0, float(v_target) * (1.0 - cfg.curvature_slowdown * abs(omega_des) / p['omega_max']))
+        v_target = min(float(v_target), p['v_max'])
+        v_des = max(0.0, v_target * (1.0 - cfg.curvature_slowdown * abs(omega_des) / p['omega_max']))
 
         a_v = min(1.0, self.dt / cfg.tau_v) if cfg.tau_v > 0 else 1.0
         a_w = min(1.0, self.dt / cfg.tau_omega) if cfg.tau_omega > 0 else 1.0
@@ -266,13 +274,82 @@ class TwoLayerFeintAttacker:
         self.phase = 'commit'
         return _heading_to(p_a, true_goal), v_max
 
-    # ------------------------------------------------------------------ juke (Task 5)
+    # ------------------------------------------------------------------ juke
     def _juke_window(self, sig) -> bool:
-        return False
+        cfg, p = self.cfg, self.p
+        if self.switch_t is not None and (self.t - self.switch_t) < cfg.juke_after_switch_s - _EPS:
+            return False          # the switch itself is the evasive move; let it play out
+        return (p['juke_d_min'] <= sig['d_ad'] <= p['juke_d_max']
+                and abs(sig['bearing_d']) < math.radians(cfg.juke_cone_deg)
+                and sig['closing'] > 0.0
+                and (self.t - self.last_juke_end) >= cfg.juke_cooldown_s - _EPS
+                and self.juke_count < cfg.max_jukes)
 
     def _start_juke(self, s, d, true_goal) -> None:
-        pass
+        theta = float(s[2])
+        left = np.array([-math.sin(theta), math.cos(theta)])
+        v_d = d[3] * np.array([math.cos(d[2]), math.sin(d[2])])
+
+        cut_side = 0
+        if float(np.linalg.norm(v_d)) >= self.cfg.stationary_defender_speed:
+            lat = float(np.dot(v_d, left))
+            if abs(lat) > 1e-6:
+                cut_side = -1 if lat > 0 else 1        # go where the defender is not heading
+        if cut_side == 0:
+            g = float(np.dot(np.asarray(true_goal, dtype=float) - s[:2], left))
+            if abs(g) > 1e-6:
+                cut_side = 1 if g > 0 else -1
+            else:
+                cut_side = int(self.rng.choice([-1, 1]))
+
+        self.cut_side = cut_side
+        self.jab_side = -cut_side
+        self.juke_state = 'brake'
+        self.juke_t0 = self.t
+        self.juke_count += 1
+        self.jab_heading = theta
+        self.pass_point = np.asarray(true_goal, dtype=float).copy()
+        # a juke is a commitment: never resume shaping afterwards
+        if self.goal_state == 'shape':
+            self.goal_state = 'commit'
 
     def _juke_step(self, s, d, true_goal) -> Tuple[float, float]:
-        self.juke_state = 'idle'
-        return _heading_to(s[:2], true_goal), self.params['v_max']
+        cfg, p = self.cfg, self.p
+        theta = float(s[2])
+        p_a = s[:2]
+        v_max = self.params['v_max']
+        elapsed = self.t - self.juke_t0
+
+        if self.juke_state == 'brake':
+            if elapsed < cfg.brake_duration_s - _EPS:
+                return theta, p['brake_speed']
+            self.juke_state = 'jab'
+            self.juke_t0 = self.t
+            elapsed = 0.0
+            self.jab_heading = float(wrap_pi(theta + self.jab_side * math.radians(p['jab_angle_deg'])))
+
+        if self.juke_state == 'jab':
+            if elapsed < p['jab_duration_s'] - _EPS:
+                return self.jab_heading, p['brake_speed']
+            self.juke_state = 'cut'
+            self.juke_t0 = self.t
+            elapsed = 0.0
+            fwd = np.array([math.cos(theta), math.sin(theta)])
+            left = np.array([-math.sin(theta), math.cos(theta)])
+            self.pass_point = d[:2] + self.cut_side * p['cut_lateral_m'] * left + cfg.cut_ahead_m * fwd
+
+        if self.juke_state == 'cut':
+            to_d = d[:2] - p_a
+            bearing = abs(wrap_pi(math.atan2(to_d[1], to_d[0]) - theta))
+            passed = bearing > math.radians(cfg.cut_pass_deg)
+            if not passed and elapsed < cfg.cut_max_s - _EPS:
+                return _heading_to(p_a, self.pass_point), cfg.cut_speed
+            self.juke_state = 'recover'
+            self.juke_t0 = self.t
+            elapsed = 0.0
+
+        # recover
+        if elapsed >= cfg.recover_duration_s - _EPS:
+            self.juke_state = 'idle'
+            self.last_juke_end = self.t
+        return _heading_to(p_a, np.asarray(true_goal, dtype=float)), v_max

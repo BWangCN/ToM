@@ -46,13 +46,16 @@ def test_no_juke_when_defender_far():
     assert not ok
 
 
-def test_no_juke_on_monotone_turn():
-    # a single 80 deg turn in one direction is not a juke (no reversal)
+def test_monotone_turn_counts_only_without_reversal_requirement():
+    # a single 80 deg turn in one direction: a wide cut (default) but not a
+    # jab+cut reversal (require_reversal=True)
     turn = np.linspace(90, 170, 26)
     att = _traj(np.concatenate([np.full(10, 90.0), turn, np.full(20, 170.0)]))
     dfd = _defender_near(att, dy=2.0)
-    ok, _ = is_juke(att, dfd, DT)
-    assert not ok
+    ok, info = is_juke(att, dfd, DT)
+    assert ok and info['jab_side'] == 0
+    ok2, _ = is_juke(att, dfd, DT, require_reversal=True)
+    assert not ok2
 
 
 def test_episode_metrics_keys():

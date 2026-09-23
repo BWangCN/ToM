@@ -1,11 +1,12 @@
 """Feint detectors for the feint2 experiments.
 
-is_juke: a close-range heading reversal. Within a window of `window_s`
-starting at a time when the defender is closer than `d_max`, the attacker's
-heading changes by >= `min_turn_deg` AND that change has the opposite sign
-of the heading change over the preceding `pre_s` (the jab). Returns the time
-index, the turn, the jab side (+1 left / -1 right), and whether the
-defender's heading at that moment pointed to the jab side (it bit).
+is_juke: a close-range hard turn. Within a window of `window_s` starting at
+a time when the defender is closer than `d_max`, the attacker's heading
+changes by >= `min_turn_deg`. With `require_reversal=True` the turn must
+also have the opposite sign of the heading change over the preceding
+`pre_s` (a jab). Returns the time index, the turn, the jab side (+1 left /
+-1 right; the pre-turn side, 0 if no pre-turn) and whether the defender's
+heading at that moment pointed to the jab side (it bit).
 
 is_feint / feint_strength are re-exported from sim2d.feint_detector.
 """
@@ -26,7 +27,7 @@ from sim2d.feint_detector import is_feint, feint_strength  # noqa: E402,F401
 
 def is_juke(attacker_states, defender_states, dt: float, d_max: float = 4.0,
             window_s: float = 1.0, min_turn_deg: float = 45.0, pre_s: float = 0.3,
-            min_pre_deg: float = 5.0) -> Tuple[bool, Optional[Dict]]:
+            min_pre_deg: float = 5.0, require_reversal: bool = False) -> Tuple[bool, Optional[Dict]]:
     att = np.asarray(attacker_states, dtype=float)
     dfd = np.asarray(defender_states, dtype=float)
     n = min(len(att), len(dfd))
@@ -43,11 +44,12 @@ def is_juke(attacker_states, defender_states, dt: float, d_max: float = 4.0,
             continue
         turn = float(np.degrees(th[t + w] - th[t]))
         pre_turn = float(np.degrees(th[t] - th[t - pre]))
-        if abs(turn) < min_turn_deg or abs(pre_turn) < min_pre_deg:
+        if abs(turn) < min_turn_deg:
             continue
-        if np.sign(turn) == np.sign(pre_turn):
+        has_pre = abs(pre_turn) >= min_pre_deg and np.sign(turn) != np.sign(pre_turn)
+        if require_reversal and not has_pre:
             continue
-        jab_side = 1 if pre_turn > 0 else -1
+        jab_side = (1 if pre_turn > 0 else -1) if has_pre else 0
         left = np.array([-np.sin(att[t, 2]), np.cos(att[t, 2])])
         d_heading = np.array([np.cos(dfd[t, 2]), np.sin(dfd[t, 2])])
         return True, {
