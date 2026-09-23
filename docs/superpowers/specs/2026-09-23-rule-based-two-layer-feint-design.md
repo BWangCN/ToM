@@ -41,7 +41,7 @@ The most recent game setting is catch-based. Termination:
 | Attacker enters `goal_radius` (2.0 m) of its assigned goal | attacker |
 | Attacker enters the *other* goal | defender (wrong goal) |
 | Attacker and defender touch: `‖p_a − p_d‖ < 2·r_body = 0.5 m` | defender (catch) |
-| Timeout 12 s (240 steps @ 20 Hz) | defender |
+| Timeout 30 s (600 steps @ 20 Hz; env default is 12 s, so `feint2/config.py` sets `max_episode_seconds: 30.0`) | defender |
 | Attacker leaves arena | defender |
 
 **Dropped:** the "defender within `block_radius` = 3 m of the goal blocks it"
@@ -309,7 +309,7 @@ figure.
 | `sim2d/feint2/attacker.py` | `FeintConfig`, `TwoLayerFeintAttacker`, Scheduler, `GoalFeintFSM`, `MotionFeintFSM`, `MotionSmoother` |
 | `sim2d/feint2/defender.py` | `InterceptDefender` (imports `goto_normalized` from `sim2d.rules`) |
 | `sim2d/feint2/detectors.py` | `is_juke`; re-exports `is_feint`, `feint_strength` from `sim2d.feint_detector` |
-| `sim2d/feint2/config.py` | env cfg for this experiment (`block_radius: 0.0`, `target_mode: 'random'`, spawn noise) |
+| `sim2d/feint2/config.py` | env cfg for this experiment (`block_radius: 0.0`, `max_episode_seconds: 30.0`, `target_mode: 'random'`, spawn noise) |
 | `sim2d/feint2/sanity.py` | ladder + sweeps from §7, JSON summary |
 | `sim2d/feint2/video.py` | rollout with scripted policies, phase-coloured trajectory, MP4 via the same matplotlib approach as `make_video.py` |
 | `docs/superpowers/specs/…` | this file |
