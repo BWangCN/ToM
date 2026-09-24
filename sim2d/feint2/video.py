@@ -66,7 +66,8 @@ def pick_episode(env, cfg_kwargs: Dict, defender_name: str, pick: str,
         ep.update({'arena_x_half': env.arena_x_half, 'arena_y_min': env.arena_y_min,
                    'arena_y_max': env.arena_y_max, 'goal_radius': env.goal_radius,
                    'goal_half_w': getattr(env, 'goal_half_w', None),
-                   'goal_half_h': getattr(env, 'goal_half_h', None)})
+                   'goal_half_h': getattr(env, 'goal_half_h', None),
+                   'r_body': float(getattr(env, 'r_body', 0.25))})
         first = first or ep
         won = ep['metrics']['winner'] == 'attacker'
         # feint_win / juke_win go by the phase the attacker actually executed
@@ -144,8 +145,11 @@ def animate_episode(ep: Dict, out_mp4: Path, fps: int = 20, trail: int = 40) -> 
     lc = LineCollection([], linewidths=2.5)
     ax.add_collection(lc)
     d_line, = ax.plot([], [], color='#7f8c8d', lw=1.5, ls='--')
-    a_dot = Circle(att[0, :2], 0.25, color='#2c3e50')
-    d_dot = Circle(dfd[0, :2], 0.25, color='#c0392b')
+    # bodies drawn at their physical radius: a catch (centre distance < 2 r_body)
+    # then looks like contact, as in the human study's 14 px circles / 26 px catch
+    r = float(ep.get('r_body', 0.25))
+    a_dot = Circle(att[0, :2], r, color='#2c3e50')
+    d_dot = Circle(dfd[0, :2], r, color='#c0392b')
     ax.add_patch(a_dot)
     ax.add_patch(d_dot)
     txt = ax.text(-12, 24, '', fontsize=10, va='top')
@@ -153,15 +157,16 @@ def animate_episode(ep: Dict, out_mp4: Path, fps: int = 20, trail: int = 40) -> 
 
     def update(i):
         lo = max(0, i - trail)
-        lc.set_segments(segs[lo:i])
-        lc.set_color(cols[lo:i])
+        lc.set_segments(segs[lo:min(i, n)])
+        lc.set_color(cols[lo:min(i, n)])
         d_line.set_data(dfd[lo:i + 1, 0], dfd[lo:i + 1, 1])
         a_dot.center = att[i, :2]
         d_dot.center = dfd[i, :2]
         txt.set_text(f"t={i * ep['dt']:.2f}s  phase={ep['phases'][min(i, n - 1)]}")
         return lc, d_line, a_dot, d_dot, txt
 
-    anim = animation.FuncAnimation(fig, update, frames=n, blit=False)
+    # n + 1 frames so the terminal state (the catch / goal entry) is shown
+    anim = animation.FuncAnimation(fig, update, frames=n + 1, blit=False)
     anim.save(str(out_mp4), writer=animation.FFMpegWriter(fps=fps))
     plt.close(fig)
     return out_mp4
