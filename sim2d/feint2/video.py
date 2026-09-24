@@ -74,9 +74,12 @@ def pick_episode(env, cfg_kwargs: Dict, defender_name: str, pick: str,
         # arena the goal-feint heading is only ~10 deg off straight, which the
         # 25-deg is_feint cone never registers.
         phases = set(ep['phases'])
-        matched = (pick == 'first' or (pick == 'win' and won)
+        lost = ep['metrics']['winner'] == 'defender'
+        matched = (pick == 'first' or (pick == 'win' and won) or (pick == 'loss' and lost)
                    or (pick == 'juke_win' and won and 'cut' in phases)
-                   or (pick == 'feint_win' and won and 'switch' in phases))
+                   or (pick == 'feint_win' and won and 'switch' in phases)
+                   or (pick == 'juke_loss' and lost and 'cut' in phases)
+                   or (pick == 'feint_loss' and lost and 'switch' in phases))
         if matched:
             ep['pick'] = pick
             return ep
@@ -166,7 +169,8 @@ def animate_episode(ep: Dict, out_mp4: Path, fps: int = 20, trail: int = 40) -> 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument('--pick', default='juke_win', choices=['first', 'win', 'juke_win', 'feint_win'])
+    ap.add_argument('--pick', default='juke_win',
+                    choices=['first', 'win', 'loss', 'juke_win', 'feint_win', 'juke_loss', 'feint_loss'])
     ap.add_argument('--defender', default='intercept', choices=['intercept', 'intercept_d04', 'humanlike', 'L1', 'L2'])
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--n-search', type=int, default=200)
