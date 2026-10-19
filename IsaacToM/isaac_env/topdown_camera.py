@@ -26,6 +26,12 @@ class TopDownCamera:
         self.ortho_half = float(self.cfg["orthographic_size"])
         self.save_dir = Path(self.cfg["save_dir"])
         self.save_dir.mkdir(parents=True, exist_ok=True)
+        # Clear frames from previous runs. save_frame() overwrites by step
+        # number, so stale frames from a longer earlier run (step_NNNNNN.png
+        # beyond this run's length) would otherwise linger and pollute the
+        # HTML replay, which globs every step_*.png in this folder.
+        for old_frame in self.save_dir.glob("step_*.png"):
+            old_frame.unlink()
 
         import matplotlib
         matplotlib.use("Agg")

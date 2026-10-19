@@ -26,6 +26,7 @@ AR-LLMs/
 
 # All run dirs ignored
 logs/runs/*
+logs/vlm_results/*
 
 # Un-ignore the two run dirs we want to keep
 !logs/runs/it14_mirror/
@@ -71,3 +72,5 @@ logs/sanity_results.json
 split_decision_demo.mp4
 *.mp4
 notes.md
+
+

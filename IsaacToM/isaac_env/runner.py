@@ -191,6 +191,7 @@ def main():
 
     cam = TopDownCamera(cfg)
     cam.initialize()
+    frame_save_stride = max(1, int(cfg["topdown_camera"].get("save_every_steps", 3)))
 
     # ROS 2 / Nav2 wiring (evader only). The graph publishes /evader/odom and
     # /tf, and subscribes /evader/cmd_vel directly into the articulation. When
@@ -305,8 +306,10 @@ def main():
                         current_tactic[role] = tac
             last_tom_time = sim_t
 
-        # --- always save a frame for MP4 replay (every N steps) ---
-        if step % 3 == 0:  # ~20 fps at 60Hz physics
+        # --- save a frame for MP4 replay (every N steps) ---
+        # The HTML replay uses only the per-reason-tick frame above; this stride
+        # exists for smooth MP4 export. Configurable via topdown_camera.save_every_steps.
+        if step % frame_save_stride == 0:
             cam.save_frame(step)
 
         # --- execution layer (every physics step) ---

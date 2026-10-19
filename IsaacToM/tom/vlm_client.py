@@ -33,15 +33,16 @@ class VLMResponse:
 class VLMClient:
     """Backend-agnostic entry point. Instantiate once per process."""
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, role: str = "?"):
         tom_cfg = cfg["tom"]
         backend = tom_cfg["vlm_backend"].lower()
         self.backend_name = backend
         self.model = tom_cfg["vlm_model"]
+        self.role = role
         if backend == "openai":
-            self.impl = _OpenAIBackend(self.model)
+            self.impl = _OpenAIBackend(self.model, role=role)
         elif backend == "qwen":
-            self.impl = _QwenBackend(self.model)
+            self.impl = _QwenBackend(self.model, role=role)
         else:
             raise ValueError(f"Unknown VLM backend: {backend}")
 
@@ -58,7 +59,8 @@ class VLMClient:
 
 # ---------------------------------------------------------------------------
 class _OpenAIBackend:
-    def __init__(self, model: str):
+    def __init__(self, model: str, role: str = "?"):
+        self.role = role
         try:
             from openai import OpenAI
         except ImportError as e:
@@ -112,8 +114,9 @@ class _OpenAIBackend:
 class _QwenBackend:
     """Local Ollama Qwen-VL backend. Contract matches _OpenAIBackend.query."""
 
-    def __init__(self, model: str):
+    def __init__(self, model: str, role: str = "?"):
         self.model = model
+        self.role = role
         self.url = os.environ.get("OLLAMA_URL", "http://XD-F6403-N10429:11434/api/generate")
 
     def query(self, system_prompt, user_prompt, image_paths, response_schema, temperature):
@@ -130,6 +133,10 @@ class _QwenBackend:
             "prompt": prompt,
             "images": [_encode_image(p) for p in image_paths],
             "stream": False,
+            # qwen3-vl is a reasoning model; leaving think on makes it emit a long
+            # chain before the JSON on every L1/L2/decision call -> too slow to
+            # finish a game. Disable so the answer lands directly in `response`.
+            "think": False,
             "options": {"temperature": temperature},
         }
 
@@ -154,7 +161,10 @@ class _QwenBackend:
             "done": resp_json.get("done"),
             "done_reason": resp_json.get("done_reason"),
         }
-        print(f"[tom][ollama_response] {json.dumps(debug_resp, ensure_ascii=False)}", flush=True)
+        print(f"[tom][ollama_response][{self.role}] {json.dumps(debug_resp, ensure_ascii=False)}", flush=True)
+        # NOTE: `"think": False` is NOT honored by this ollama/qwen3-vl build —
+        # the JSON answer still lands in `thinking` while `response` stays empty.
+        # So read whichever field actually carries content (response first).
         raw = resp_json.get("response") or resp_json.get("thinking") or "{}"
         parsed = _safe_json_loads(raw)
 

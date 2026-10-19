@@ -32,14 +32,18 @@ topdown_camera:
   height: 30.0                     # meters above arena
   resolution: [512, 512]
   orthographic_size: 14.0          # half-width in meters
-  save_dir: "logs/frames"
+  save_dir: "logs/vlm_results/frames"
+  save_every_steps: 30             # replay-frame stride (60Hz/30 = 2 fps). The
+                                   # HTML replay only shows 1 frame per reason
+                                   # tick, so a large stride is fine; lower it
+                                   # (e.g. 3 = 20 fps) only if you need smooth MP4.
 
 tom:
-  reason_interval_sec: 0.8         # strategy-layer frequency (~1.25 Hz)
+  reason_interval_sec: 3.0         # strategy-layer frequency (~0.33 Hz)
   perspectives: ["evader", "defender"]
   vlm_backend: "qwen"            # openai | qwen
-  vlm_model: "qwen3-vl:32b"
-  log_dir: "logs/tom"
+  vlm_model: "qwen3-vl:32b"          # qwen3:8B | qwen3-vl:32b
+  log_dir: "logs/vlm_results/tom"
   # output_mode controls the third VLM query after L1+L2:
   #   tactic   -> pick a label from a fixed vocabulary (legacy, head-on tendency)
   #   waypoint -> emit a free (x, y) target in world frame; rule_based.py drives
