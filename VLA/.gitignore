@@ -1,0 +1,5 @@
+checkpoints/
+lerobot_data/
+outputs/
+sim_code/
+__pycache__/
