@@ -4,7 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ENV=~/miniconda3/envs/lerobot
 [ -x "$ENV/bin/python" ] || conda create -y -n lerobot python=3.10
-$ENV/bin/pip install -q 'lerobot[transformers-dep,peft]==0.4.4' accelerate safetensors num2words pytest
+$ENV/bin/pip install -q 'lerobot==0.4.4' accelerate safetensors num2words peft pytest
+# pi0/pi0.5 need lerobot's patched transformers fork (the PyPI wheel cannot declare this git dependency)
+$ENV/bin/pip install -q 'transformers @ git+https://github.com/huggingface/transformers.git@fix/lerobot_openpi' 'scipy>=1.10.1,<1.15'
 # simulator from the dataset release
 ZIP=data/feint-sim-vla-extract/feint-sim-vla-v1.6.0-2026-10-24/code/feint-sim-1.6.0-ea7ee99.zip
 mkdir -p VLA/sim_code && unzip -oq "$ZIP" -d VLA/sim_code
