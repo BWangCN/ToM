@@ -5,6 +5,7 @@ python -m feint_cr2.make_page --showcase VLA/outputs/showcase --out VLA/outputs/
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import shutil
 from collections import defaultdict
@@ -44,6 +45,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--showcase", default="VLA/outputs/showcase")
     ap.add_argument("--out", default="VLA/outputs/results_page")
+    ap.add_argument("--offline", action="store_true", help="single self-contained file: videos as data URIs, no web fonts")
     a = ap.parse_args(argv)
     out = ROOT / a.out
     (out / "video").mkdir(parents=True, exist_ok=True)
@@ -52,8 +54,14 @@ def main(argv=None):
     metrics = json.load(open(ROOT / METRICS))
     shows = sorted((ROOT / a.showcase).glob("*.json"), key=lambda p: p.name)
     recs = [json.load(open(p)) for p in shows]
+    video_src = {}
     for r in recs:
-        shutil.copy(ROOT / a.showcase / r["video"], out / "video" / r["video"])
+        src = ROOT / a.showcase / r["video"]
+        if a.offline:
+            video_src[r["video"]] = "data:video/mp4;base64," + base64.b64encode(src.read_bytes()).decode()
+        else:
+            shutil.copy(src, out / "video" / r["video"])
+            video_src[r["video"]] = f"video/{r['video']}"
 
     # group showcase by (split, index)
     groups = defaultdict(dict)
@@ -93,7 +101,7 @@ def main(argv=None):
         steps = rec.get("reasoning", [])
         tl = "".join(f"<li data-t='{s['t']}'><span class='t'>t={s['t']}</span><pre>{escape(s['reasoning'])}</pre></li>" for s in steps)
         outcome = rec["outcome"]
-        return (f"<figure class='card'><video id='{vid_id}' src='video/{rec['video']}' muted playsinline loop controls preload='metadata'></video>"
+        return (f"<figure class='card'><video id='{vid_id}' src='{video_src[rec['video']]}' muted playsinline loop controls preload='metadata'></video>"
                 f"<figcaption><span class='pill {('win' if outcome == 'win' else 'loss')}'>{escape(outcome)}</span> "
                 f"<b>{NAMES[rec['policy']]}</b> · {rec['length']} steps</figcaption>"
                 + (f"<ol class='timeline' data-video='{vid_id}'>{tl}</ol>" if steps else "<p class='note'>No language output: this policy maps pixels straight to velocities.</p>")
@@ -111,10 +119,15 @@ def main(argv=None):
     episodes = "".join(episode_section(i, k, v) for i, (k, v) in enumerate(sorted(groups.items())))
     n_show = len(groups)
 
-    html = f"""<title>Feint VLA Results</title>
+    head = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            if a.offline else "")
+    fonts = ("" if a.offline else
+             '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">')
+    html = f"""{head}<title>Feint VLA Results</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+{fonts}
 <style>
+{"body { margin: 0; }" if a.offline else ""}
 /* layout: a lab notebook. one column of running text, full-width tables, video cards in rows of three */
 :root {{ --bg:#f7f8f5; --fg:#1b1f1a; --mute:#5c655b; --line:#d6dbd3; --panel:#ffffff; --accent:#1f6f4a; --blue:#2b5fd9; --orange:#d9731f;
         --win:#1f6f4a; --loss:#a63d2f; --font:'IBM Plex Sans', system-ui, sans-serif; --mono:'IBM Plex Mono', ui-monospace, monospace; }}
@@ -214,9 +227,11 @@ a:focus-visible, li:focus-visible {{ outline: 2px solid var(--accent); outline-o
   }});
 }})();
 </script>
+{"</body></html>" if a.offline else ""}
 """
-    (out / "index.html").write_text(html)
-    print("wrote", out / "index.html", "videos", len(recs), "episodes", n_show)
+    name = "feint_vla_results_offline.html" if a.offline else "index.html"
+    (out / name).write_text(html)
+    print("wrote", out / name, "videos", len(recs), "episodes", n_show)
 
 
 if __name__ == "__main__":
