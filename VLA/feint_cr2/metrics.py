@@ -26,7 +26,7 @@ def generate_reasoning(model, tok, batch, device, max_new=96):
     eos = tok.convert_tokens_to_ids(SPECIAL_TOKENS["traj_future_start"])
     out = model.vlm.generate(
         input_ids=batch["input_ids"].to(device), attention_mask=batch["attention_mask"].to(device),
-        pixel_values=batch["pixel_values"].to(device), image_grid_thw=batch["image_grid_thw"].to(device),
+        pixel_values=batch["pixel_values"].to(device, model.vlm.dtype), image_grid_thw=batch["image_grid_thw"].to(device),
         do_sample=False, max_new_tokens=max_new, pad_token_id=tok.pad_token_id,
         stopping_criteria=StoppingCriteriaList([StopAfterEOS(eos_token_id=eos)]),
         logits_processor=LogitsProcessorList([ExpertLogitsProcessor(model.config.traj_token_start_idx,
@@ -79,7 +79,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     device = "cuda"
-    model = FeintVLA.from_pretrained(a.checkpoint, attn_implementation=a.attn).to(device).eval()
+    model = FeintVLA.from_pretrained(a.checkpoint, attn_implementation=a.attn).to(device=device, dtype=torch.bfloat16).eval()
     processor, tok = D.load_processor(a.checkpoint)
     ds = D.CachedDataset(a.val, processor)
     idx = list(range(0, len(ds), max(1, len(ds) // a.n)))[: a.n]
