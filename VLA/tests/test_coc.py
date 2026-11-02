@@ -27,10 +27,21 @@ def test_build_has_three_lines_and_parses_back():
         assert p["because"] == s["reasoning"]
 
 
-def test_jab_side_is_lateral_sign_of_action():
+def test_sides_come_from_intent_params():
+    import json
+    for mode, key in (("JAB", "side"), ("CUT", "pass_side"), ("MISDIRECT", "side")):
+        s = next(x for x in _val_samples(6000) if x["mode"] == mode)
+        rec = next(json.loads(l) for l in open(paths.DATASET_ROOT / "episodes/val" / s["episode_id"] / "states.jsonl")
+                   if json.loads(l)["t"] == s["t"])
+        side = coc.decision_side(s, rec["intent"])
+        expect = rec["intent"]["params"].get(key)
+        assert side == ({"L": "left", "R": "right"}[expect] if expect else None)
+        assert coc.parse_coc(coc.build_coc(s, rec["intent"]))["side"] == side
+
+
+def test_fallback_without_intent_uses_action_sign():
     s = next(x for x in _val_samples(3000) if x["mode"] == "JAB")
     assert coc.decision_side(s) == ("left" if s["action"][0] < 0 else "right")
-    assert coc.parse_coc(coc.build_coc(s))["side"] == coc.decision_side(s)
 
 
 def test_parser_tolerates_missing_because():

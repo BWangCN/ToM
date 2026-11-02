@@ -36,9 +36,9 @@ def user_text(instruction, state):
     return f"{instruction}\nState: x={x:.3f} y={y:.3f} theta={th:.2f} v={v:.2f} omega={om:.2f}"
 
 
-def assistant_text(sample):
+def assistant_text(sample, intent=None):
     toks = "".join(f"<i{k}>" for k in quantize(sample["action_chunk"]))
-    return (f"{SPECIAL_TOKENS['cot_start']}{build_coc(sample)}{SPECIAL_TOKENS['cot_end']}"
+    return (f"{SPECIAL_TOKENS['cot_start']}{build_coc(sample, intent)}{SPECIAL_TOKENS['cot_end']}"
             f"{SPECIAL_TOKENS['traj_future_start']}{toks}{SPECIAL_TOKENS['traj_future_end']}")
 
 
@@ -55,9 +55,21 @@ def _tokenize(processor, msgs, image, add_generation_prompt):
     return processor(text=[text], images=[image], return_tensors="pt")
 
 
-def encode_example(processor, tokenizer, sample, dataset_root=DATASET_ROOT):
+def load_intents(split, episode_id, dataset_root=DATASET_ROOT):
+    """t -> intent record of the full step log (the samples file does not carry intent.params)."""
+    out = {}
+    with open(Path(dataset_root) / "episodes" / split / episode_id / "states.jsonl") as f:
+        for line in f:
+            r = json.loads(line)
+            out[r["t"]] = r["intent"]
+    return out
+
+
+def encode_example(processor, tokenizer, sample, dataset_root=DATASET_ROOT, intent=None):
+    if intent is None:
+        intent = load_intents(sample["split"], sample["episode_id"], dataset_root).get(sample["t"])
     image = Image.open(Path(dataset_root) / sample["image"]).convert("RGB")
-    full = _tokenize(processor, messages(image, sample["instruction"], sample["state"], assistant_text(sample)), image, False)
+    full = _tokenize(processor, messages(image, sample["instruction"], sample["state"], assistant_text(sample, intent)), image, False)
     prompt = _tokenize(processor, messages(image, sample["instruction"], sample["state"]), image, True)
     ids = full["input_ids"][0]
     n_prompt = prompt["input_ids"].shape[1]
@@ -67,7 +79,8 @@ def encode_example(processor, tokenizer, sample, dataset_root=DATASET_ROOT):
             "image_grid_thw": full["image_grid_thw"][0],
             "action_chunk": torch.tensor(sample["action_chunk"], dtype=torch.float32),
             "meta": {"split": sample["split"], "episode_id": sample["episode_id"], "t": sample["t"],
-                     "mode": sample["mode"], "side": decision_side(sample), "tom": sample["tom"],
+                     "mode": sample["mode"], "side": decision_side(sample, intent), "tom": sample["tom"],
+                     "intent_params": (intent or {}).get("params"),
                      "oracle": sample["oracle"], "sequence": sample["episode"]["sequence"],
                      "reasoning": sample["reasoning"]}}
 
@@ -91,8 +104,9 @@ def build_cache(split, filter, out_dir, max_episodes=None, shard_size=2000, proc
             continue
         if max_episodes is not None and n_ep >= max_episodes:
             break
+        intents = load_intents(split, ep_id, dataset_root)
         for s in sorted(samples, key=lambda s: s["t"]):
-            shard.append(encode_example(processor, tok, s, dataset_root))
+            shard.append(encode_example(processor, tok, s, dataset_root, intent=intents.get(s["t"])))
             n_step += 1
             if len(shard) >= shard_size:
                 flush()

@@ -11,18 +11,26 @@ import re
 SIDE = {"L": "left", "R": "right", "none": "none"}
 
 
-def decision_side(sample):
+def decision_side(sample, intent=None):
+    """Side named the way the generator names it (intent.params from episodes/<split>/<ep>/states.jsonl):
+    JAB -> params.side (jab direction), CUT -> params.pass_side (which side of the defender it passes; None for a
+    goal-aimed cut), MISDIRECT -> params.side (goal it fakes toward). Without the intent record the lateral sign
+    of the action is used for JAB / CUT and "decoy" for MISDIRECT."""
     mode = sample["mode"]
+    params = (intent or {}).get("params") or {}
     if mode == "MISDIRECT":
-        return "decoy"
-    if mode in ("JAB", "CUT"):          # the lateral sign of the action itself (sequence strings only name the first jab)
+        return SIDE.get(params.get("side"), "decoy") if intent else "decoy"
+    if mode in ("JAB", "CUT"):
+        key = "side" if mode == "JAB" else "pass_side"
+        if intent:
+            return SIDE.get(params.get(key)) if params.get(key) else None
         return "left" if sample["action"][0] < 0 else "right"
     return None
 
 
-def build_coc(sample):
+def build_coc(sample, intent=None):
     t = sample["tom"]
-    side = decision_side(sample)
+    side = decision_side(sample, intent)
     decision = sample["mode"] + (f" {side}" if side else "")
     defender = (f"{SIDE[t['def_committed_side']]}, {'deceived' if t['def_deceived'] else 'not deceived'}, "
                 f"lag ~{int(t['tau_hat'])}, {t['def_mode_hat']}, cut {'safe' if t['cut_now_safe'] else 'unsafe'}")
