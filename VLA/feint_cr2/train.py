@@ -36,6 +36,17 @@ class _Wrapped(torch.nn.Module):
         self.model.save_pretrained(path, **kw)
 
 
+class _Trainer(Trainer):
+    """Save through FeintVLA.save_pretrained (the wrapper is not a PreTrainedModel, and the VLM has tied weights
+    that safetensors refuses to write from a raw state dict)."""
+
+    def _save(self, output_dir=None, state_dict=None):
+        output_dir = output_dir or self.args.output_dir
+        Path(output_dir).mkdir(parents=True, exist_ok=True)
+        self.model.model.save_pretrained(output_dir)
+        torch.save(self.args, Path(output_dir) / "training_args.bin")
+
+
 def _token_metrics(i0, eval_pred):
     preds, labels = eval_pred
     preds, labels = preds[:, :-1], labels[:, 1:]              # next-token alignment
@@ -90,7 +101,7 @@ def main(argv=None):
         label_names=["labels"], prediction_loss_only=a.stage == 2, eval_accumulation_steps=8,
     )
     i0 = tok.convert_tokens_to_ids("<i0>")
-    trainer = Trainer(model=_Wrapped(model, a.stage), args=args, train_dataset=train_ds, eval_dataset=val_ds,
+    trainer = _Trainer(model=_Wrapped(model, a.stage), args=args, train_dataset=train_ds, eval_dataset=val_ds,
                       data_collator=collate,
                       compute_metrics=partial(_token_metrics, i0) if a.stage == 1 else None,
                       preprocess_logits_for_metrics=_preprocess_logits if a.stage == 1 else None)
