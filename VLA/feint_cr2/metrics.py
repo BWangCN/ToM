@@ -10,11 +10,10 @@ import json
 
 import numpy as np
 import torch
-from transformers import LogitsProcessorList, StoppingCriteriaList
+from transformers import LogitsProcessorList
 
 from alpamayo1_5.models.alpamayo1_5 import ExpertLogitsProcessor
 from alpamayo1_5.models.base_model import SPECIAL_TOKENS
-from alpamayo1_5.models.token_utils import StopAfterEOS
 from . import data as D
 from .coc import SIDE, parse_coc
 from .model import FeintVLA
@@ -28,7 +27,7 @@ def generate_reasoning(model, tok, batch, device, max_new=96):
         input_ids=batch["input_ids"].to(device), attention_mask=batch["attention_mask"].to(device),
         pixel_values=batch["pixel_values"].to(device, model.vlm.dtype), image_grid_thw=batch["image_grid_thw"].to(device),
         do_sample=False, max_new_tokens=max_new, pad_token_id=tok.pad_token_id,
-        stopping_criteria=StoppingCriteriaList([StopAfterEOS(eos_token_id=eos)]),
+        eos_token_id=eos,                      # per-sequence stop (StopAfterEOS halts the whole batch)
         logits_processor=LogitsProcessorList([ExpertLogitsProcessor(model.config.traj_token_start_idx,
                                                                     model.config.traj_vocab_size)]))
     gen = out[:, batch["input_ids"].shape[1]:]
