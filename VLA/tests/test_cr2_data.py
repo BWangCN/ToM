@@ -21,7 +21,7 @@ def test_encode_example_masks_and_tokens(proc):
     processor, tok = proc
     from feint_pi05.convert import iter_episodes
     ep_id, samples = next(iter_episodes("val"))
-    exs = [data.encode_example(processor, tok, s, paths.DATASET_ROOT) for s in samples[:3]]
+    exs = [data.add_pixels(data.encode_example(processor, tok, s, paths.DATASET_ROOT), processor) for s in samples[:3]]
     n_img = [(e["input_ids"] == tok.convert_tokens_to_ids("<|image_pad|>")).sum().item() for e in exs]
     assert len(set(n_img)) == 1 and n_img[0] > 0                 # constant vision token count
     e = exs[0]
@@ -45,8 +45,9 @@ def test_encode_example_masks_and_tokens(proc):
 def test_cache_roundtrip_and_collate(tmp_path, proc):
     processor, tok = proc
     info = data.build_cache("val", "all", tmp_path / "c", max_episodes=2, processor_and_tokenizer=proc)
-    ds = data.CachedDataset(tmp_path / "c")
+    ds = data.CachedDataset(tmp_path / "c", processor)
     assert info["steps"] == len(ds) and json.load(open(tmp_path / "c/index.json"))["steps"] == len(ds)
+    assert "pixel_values" not in ds.items[0] and "pixel_values" in ds[0]
     b = data.collate([ds[0], ds[1]], pad_id=tok.pad_token_id)
     assert b["input_ids"].shape[0] == 2 and b["attention_mask"].shape == b["input_ids"].shape
     assert b["action_chunk"].shape == (2, 8, 2) and b["labels"].shape == b["input_ids"].shape

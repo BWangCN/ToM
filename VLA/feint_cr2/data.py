@@ -75,8 +75,7 @@ def encode_example(processor, tokenizer, sample, dataset_root=DATASET_ROOT, inte
     n_prompt = prompt["input_ids"].shape[1]
     labels = ids.clone()
     labels[:n_prompt] = IGNORE
-    return {"input_ids": ids, "labels": labels, "pixel_values": full["pixel_values"],
-            "image_grid_thw": full["image_grid_thw"][0],
+    return {"input_ids": ids, "labels": labels, "image": sample["image"],
             "action_chunk": torch.tensor(sample["action_chunk"], dtype=torch.float32),
             "meta": {"split": sample["split"], "episode_id": sample["episode_id"], "t": sample["t"],
                      "mode": sample["mode"], "side": decision_side(sample, intent), "tom": sample["tom"],
@@ -120,17 +119,28 @@ def build_cache(split, filter, out_dir, max_episodes=None, shard_size=2000, proc
     return info
 
 
+def add_pixels(example, processor, dataset_root=DATASET_ROOT):
+    """Image tensors are not cached (1.5 MB each); the processor takes 0.5 ms per 256x256 image."""
+    image = Image.open(Path(dataset_root) / example["image"]).convert("RGB")
+    out = processor.image_processor(images=[image], return_tensors="pt")
+    return {**example, "pixel_values": out["pixel_values"], "image_grid_thw": out["image_grid_thw"][0]}
+
+
 class CachedDataset(torch.utils.data.Dataset):
-    def __init__(self, root):
+    """Cached token examples; pixel values are computed on access (needs the processor)."""
+
+    def __init__(self, root, processor=None, dataset_root=DATASET_ROOT):
         self.items = []
         for p in sorted(Path(root).glob("shard_*.pt")):
             self.items.extend(torch.load(p))
+        self.processor, self.dataset_root = processor, dataset_root
 
     def __len__(self):
         return len(self.items)
 
     def __getitem__(self, i):
-        return self.items[i]
+        e = self.items[i]
+        return add_pixels(e, self.processor, self.dataset_root) if self.processor is not None else e
 
 
 def collate(examples, pad_id):
