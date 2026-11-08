@@ -58,11 +58,12 @@ Closed loop, re-query every 2 steps (`n_action_steps=2`), sampling temperature 0
 | honest sprint | 0.089 | 0.171 |
 | rule-based expert (data generator) | 0.311 | n/a |
 | pi0.5 full fine-tune, credited, 12k steps (`VLA/outputs/pi05_credited`) | **0.448** | 0.496 |
-| **CR2 stage 2** (`VLA/outputs/cr2_stage2_credited/final`) | 0.325 | **0.546** |
+| CR2 stage 2, 3 epochs (`VLA/outputs/cr2_stage2_credited/final`) | 0.325 | **0.546** |
+| **CR2 stage 2, 12 epochs** (`VLA/outputs/cr2_stage2_credited_long/final`) | 0.355 | 0.521 |
 
-By defender reaction lag tau on test_id: CR2 0.18 / 0.31 / 0.32 / 0.48 for tau 1 / 2 / 4 / 5 (pi0.5: 0.38 / 0.35 / 0.46 / 0.61).
-By athleticism rho: CR2 0.43 / 0.35 / 0.31 / 0.24 for rho 0.8 / 0.95 / 1.1 / 1.25 (pi0.5: 0.59 / 0.53 / 0.40 / 0.31).
-Full tables: `VLA/outputs/report_cr2_test_id.md`, `VLA/outputs/report_cr2_test_ood.md`. No NaN actions and no generation
+By defender reaction lag tau on test_id: CR2 3-epoch 0.18 / 0.31 / 0.32 / 0.48, 12-epoch 0.23 / 0.31 / 0.36 / 0.51 for tau 1 / 2 / 4 / 5 (pi0.5: 0.38 / 0.35 / 0.46 / 0.61).
+By athleticism rho: CR2 3-epoch 0.43 / 0.35 / 0.31 / 0.24, 12-epoch 0.44 / 0.37 / 0.34 / 0.29 for rho 0.8 / 0.95 / 1.1 / 1.25 (pi0.5: 0.59 / 0.53 / 0.40 / 0.31).
+Full tables: `VLA/outputs/report_cr2_test_id.md`, `VLA/outputs/report_cr2_test_ood.md`, `VLA/outputs/report_cr2_long_test_id.md`, `VLA/outputs/report_cr2_long_test_ood.md`. No NaN actions and no generation
 without the `<|traj_future_start|>` marker in 800 episodes. About 12.5 s per episode on one H200 (VLM reasoning + 10 Euler steps per query).
 
 Language metrics of the stage-1 VLM (`metrics_val.json`, 1,000 val steps, greedy):
@@ -72,5 +73,7 @@ Language metrics of the stage-1 VLM (`metrics_val.json`, 1,000 val steps, greedy
 | 0.803 | 0.724 | 0.749 | 0.682 | 0.902 | 1.30 steps |
 
 Training: stage 1 4,725 steps (3 epochs, lr 2e-5, bs 32, 66 min, final val loss 0.711, action-token acc 0.477);
-stage 2 2,364 steps (3 epochs, lr 1e-4, bs 64, 23 min, final val flow loss 0.285). Not done yet: the
+stage 2 2,364 steps (3 epochs, lr 1e-4, bs 64, 23 min, final val flow loss 0.285). The 12-epoch stage 2 rerun
+(`--epochs 12 --save-steps 1000`, 18,900 steps at bs 32, 134 min) reaches val flow loss 0.258 (min 0.250 at 14k) and plateaus
+after ~5 epochs; it gains +0.03 on test_id and loses -0.025 on test_ood (within noise for 240 episodes). Not done yet: the
 reasoning-action consistency metric (needs the expert chunk per val example), and sweeps of `n_action_steps` / temperature.
