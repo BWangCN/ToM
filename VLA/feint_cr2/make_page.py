@@ -17,8 +17,10 @@ EVAL = {
     "honest": {"test_id": "VLA/outputs/reference/honest_test_id.jsonl", "test_ood": "VLA/outputs/reference/honest_test_ood.jsonl"},
     "pi05": {"test_id": "VLA/outputs/pi05_credited/eval_test_id_012000.jsonl", "test_ood": "VLA/outputs/pi05_credited/eval_test_ood_012000.jsonl"},
     "cr2": {"test_id": "VLA/outputs/cr2_stage2_credited/eval_test_id_final.jsonl", "test_ood": "VLA/outputs/cr2_stage2_credited/eval_test_ood.jsonl"},
+    "cr2_long": {"test_id": "VLA/outputs/cr2_stage2_credited_long/eval_test_id.jsonl", "test_ood": "VLA/outputs/cr2_stage2_credited_long/eval_test_ood.jsonl"},
 }
-NAMES = {"honest": "Honest sprint", "pi05": "π0.5 (credited, 12k)", "cr2": "Cosmos-Reason2 + expert"}
+NAMES = {"honest": "Honest sprint", "pi05": "π0.5 (credited, 12k)", "cr2": "Cosmos-Reason2 + expert (stage 2: 3 epochs)",
+         "cr2_long": "Cosmos-Reason2 + expert (stage 2: 12 epochs)"}
 METRICS = "VLA/outputs/cr2_stage1_credited/metrics_val.json"
 
 
@@ -71,9 +73,9 @@ def main(argv=None):
     def summary_table():
         head = "<tr><th>Policy</th><th>test_id (560)</th><th>test_ood (240)</th></tr>"
         rows = []
-        for p in ("honest", "pi05", "cr2"):
+        for p in ("honest", "pi05", "cr2", "cr2_long"):
             tid, ood = wr(ev[p]["test_id"]), wr(ev[p]["test_ood"])
-            cls = ' class="hl"' if p == "cr2" else ""
+            cls = ' class="hl"' if p.startswith("cr2") else ""
             rows.append(f"<tr{cls}><td>{NAMES[p]}</td><td class='num'>{pct(tid)}</td><td class='num'>{pct(ood)}</td></tr>")
         rows.insert(1, "<tr><td>Rule-based expert (data generator, README)</td><td class='num'>31.1%</td><td class='num'>n/a</td></tr>")
         return f"<table>{head}{''.join(rows)}</table>"
@@ -82,7 +84,7 @@ def main(argv=None):
         vals = sorted({k for p in ev for k in by(ev[p][split], key)})
         head = "<tr><th>Policy</th>" + "".join(f"<th>{title} {v}</th>" for v in vals) + "</tr>"
         rows = []
-        for p in ("honest", "pi05", "cr2"):
+        for p in ("honest", "pi05", "cr2", "cr2_long"):
             b = by(ev[p][split], key)
             rows.append(f"<tr><td>{NAMES[p]}</td>" + "".join(
                 f"<td class='num'><span class='bar' style='--w:{100*b[v][0]:.0f}%'></span>{pct(b[v][0])}<small> n={b[v][1]}</small></td>" if v in b else "<td>-</td>" for v in vals) + "</tr>")
@@ -184,6 +186,8 @@ a:focus-visible, li:focus-visible {{ outline: 2px solid var(--accent); outline-o
 {summary_table()}
 <p class="how">Re-query every 2 steps (0.2 s). The honest sprint runs straight at the true goal and is the floor; the rule-based expert generated the training data and is the natural ceiling for imitation. Both learned policies trained on the 1,035 <em>credited</em> episodes (wins the expert's feint produced).</p>
 
+<p class="how">Training the action expert four times longer (12 epochs instead of 3) lowers its validation flow loss from 0.285 to 0.258 and adds about 3 points on test_id; test_ood moves by 2.5 points, which is inside the noise of 240 episodes. The loss is flat after about 5 epochs, so a longer stage 2 is not where the remaining gap to π0.5 comes from.</p>
+
 <h3>By defender reaction lag (test_id)</h3>
 {breakdown("tau", "τ")}
 <h3>By defender athleticism (test_id)</h3>
@@ -196,11 +200,11 @@ a:focus-visible, li:focus-visible {{ outline: 2px solid var(--accent); outline-o
 {metric_tiles()}
 
 <h2>Episodes</h2>
-<p>{n_show} setups replayed with each policy. Click a reasoning line to jump the video to that step; the active line follows playback. The reasoning model samples its text (temperature 0.6), so a replay can end differently from the evaluation run.</p>
+<p>{n_show} setups replayed with each policy. Click a reasoning line to jump the video to that step; the active line follows playback. The reasoning model samples its text (temperature 0.6), so a replay can end differently from the evaluation run. The Cosmos-Reason2 videos are from the 3-epoch stage 2 checkpoint.</p>
 {episodes}
 
 <h2>How it was trained</h2>
-<p class="how">Stage 1: full fine-tune of Cosmos-Reason2-2B on reasoning text + 16 discrete action tokens (4,725 steps, 66 min on one H200). Stage 2: VLM frozen, a 0.42B flow-matching action expert reads the VLM's KV cache (stop-gradient) and denoises the (8, 2) velocity chunk (2,364 steps, 23 min). Recipe after Alpamayo-R1 (NVIDIA, arXiv 2511.00088); model code from the Alpamayo 1.5 release; data from feint-sim 1.6.0. π0.5 baseline: LeRobot port, full fine-tune, best checkpoint at 12k steps.</p>
+<p class="how">Stage 1: full fine-tune of Cosmos-Reason2-2B on reasoning text + 16 discrete action tokens (4,725 steps, 66 min on one H200). Stage 2: VLM frozen, a 0.42B flow-matching action expert reads the VLM's KV cache (stop-gradient) and denoises the (8, 2) velocity chunk (3 epochs: 2,364 steps at batch 64, 23 min; 12-epoch rerun: 18,900 steps at batch 32, 134 min). Recipe after Alpamayo-R1 (NVIDIA, arXiv 2511.00088); model code from the Alpamayo 1.5 release; data from feint-sim 1.6.0. π0.5 baseline: LeRobot port, full fine-tune, best checkpoint at 12k steps.</p>
 </main>
 <script>
 (function () {{
