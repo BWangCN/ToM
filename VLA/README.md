@@ -66,6 +66,25 @@ By athleticism rho: CR2 3-epoch 0.43 / 0.35 / 0.31 / 0.24, 12-epoch 0.44 / 0.37 
 Full tables: `VLA/outputs/report_cr2_test_id.md`, `VLA/outputs/report_cr2_test_ood.md`, `VLA/outputs/report_cr2_long_test_id.md`, `VLA/outputs/report_cr2_long_test_ood.md`. No NaN actions and no generation
 without the `<|traj_future_start|>` marker in 800 episodes. About 12.5 s per episode on one H200 (VLM reasoning + 10 Euler steps per query).
 
+### Zero-shot walls (`VLA/feint_gaps/`)
+
+`feint_gaps.env.GapsEnv` ports the human study's `gaps` layout (a wall at y=0.78 with openings in front of each goal and
+on the midline; robots slide along it) onto the same test_id setups. No re-training; the policies only see the gray bar.
+
+| policy | open test_id | walls test_id |
+|---|---|---|
+| honest sprint | 0.089 | 0.180 |
+| pi0.5 credited 12k | 0.448 | 0.216 |
+| CR2 stage 2 (3 epochs) | 0.325 | 0.287 |
+
+The wall pins the scripted defender below the goal line, so the honest floor doubles; against that easier defender pi0.5
+still falls to near the floor (180 of 251 wins lost) while CR2 loses under 4 points. Report: `VLA/outputs/report_gaps_test_id.md`.
+
+```bash
+PYTHONPATH=VLA $PY -m feint_gaps.evaluate --policy cr2 --checkpoint VLA/outputs/cr2_stage2_credited/final --n 560 --out VLA/outputs/gaps/cr2_test_id.jsonl
+PYTHONPATH=VLA $PY -m feint_gaps.record --policy cr2 --checkpoint VLA/outputs/cr2_stage2_credited/final --indices 297 518 263 --out VLA/outputs/gaps/showcase
+```
+
 Language metrics of the stage-1 VLM (`metrics_val.json`, 1,000 val steps, greedy):
 
 | decision (mode) | side | defender committed side vs expert's ToM | vs oracle belief | deceived | lag MAE |

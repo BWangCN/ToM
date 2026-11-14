@@ -22,6 +22,9 @@ EVAL = {
 NAMES = {"honest": "Honest sprint", "pi05": "π0.5 (credited, 12k)", "cr2": "Cosmos-Reason2 + expert (stage 2: 3 epochs)",
          "cr2_long": "Cosmos-Reason2 + expert (stage 2: 12 epochs)"}
 METRICS = "VLA/outputs/cr2_stage1_credited/metrics_val.json"
+GAPS_EVAL = {"honest": "VLA/outputs/gaps/honest_test_id.jsonl", "pi05": "VLA/outputs/gaps/pi05_test_id.jsonl",
+             "cr2": "VLA/outputs/gaps/cr2_test_id.jsonl"}
+GAPS_SHOWCASE = "VLA/outputs/gaps/showcase"
 
 
 def load(p):
@@ -56,14 +59,22 @@ def main(argv=None):
     metrics = json.load(open(ROOT / METRICS))
     shows = sorted((ROOT / a.showcase).glob("*.json"), key=lambda p: p.name)
     recs = [json.load(open(p)) for p in shows]
-    video_src = {}
+    gaps_dir = ROOT / GAPS_SHOWCASE
+    gaps_recs = [json.load(open(p)) for p in sorted(gaps_dir.glob("*.json"))] if gaps_dir.exists() else []
+    for r in gaps_recs:                      # same file names as the open-arena showcase: prefix them
+        r["src"] = gaps_dir / r["video"]
+        r["video"] = "gaps_" + r["video"]
     for r in recs:
-        src = ROOT / a.showcase / r["video"]
+        r["src"] = ROOT / a.showcase / r["video"]
+    video_src = {}
+    for r in recs + gaps_recs:
+        src = r.pop("src")
         if a.offline:
             video_src[r["video"]] = "data:video/mp4;base64," + base64.b64encode(src.read_bytes()).decode()
         else:
             shutil.copy(src, out / "video" / r["video"])
             video_src[r["video"]] = f"video/{r['video']}"
+    gaps_ev = {p: load(f) for p, f in GAPS_EVAL.items() if (ROOT / f).exists()}
 
     # group showcase by (split, index)
     groups = defaultdict(dict)
@@ -109,17 +120,42 @@ def main(argv=None):
                 + (f"<ol class='timeline' data-video='{vid_id}'>{tl}</ol>" if steps else "<p class='note'>No language output: this policy maps pixels straight to velocities.</p>")
                 + "</figure>")
 
-    def episode_section(i, key, pols):
+    def episode_section(i, key, pols, prefix="v"):
         split, index = key
         any_rec = next(iter(pols.values()))
         d = any_rec["defender"]
-        cards = "".join(card(pols[p], f"v{i}{p}") for p in ("cr2", "pi05", "honest") if p in pols)
+        cards = "".join(card(pols[p], f"{prefix}{i}{p}") for p in ("cr2", "pi05", "honest") if p in pols)
         return (f"<section class='episode'><h3>{escape(split)} episode {index} · goal {escape(any_rec['true_goal'])} · "
                 f"defender lag τ={d['tau']} · gain g={d['g']} · athleticism ρ={d['rho']}</h3>"
                 f"<p class='inst'>“{escape(any_rec['instruction'])}”</p><div class='cards'>{cards}</div></section>")
 
     episodes = "".join(episode_section(i, k, v) for i, (k, v) in enumerate(sorted(groups.items())))
     n_show = len(groups)
+
+    def gaps_section():
+        if not gaps_ev:
+            return ""
+        head = "<tr><th>Policy</th><th>Open arena (test_id)</th><th>Walls, zero-shot (test_id)</th><th>Change</th></tr>"
+        rows = []
+        for p in ("honest", "pi05", "cr2"):
+            if p not in gaps_ev:
+                continue
+            o, g = wr(ev[p]["test_id"]), wr(gaps_ev[p])
+            cls = ' class="hl"' if p == "cr2" else ""
+            rows.append(f"<tr{cls}><td>{NAMES[p]}</td><td class='num'>{pct(o)}</td><td class='num'>{pct(g)}</td>"
+                        f"<td class='num'>{100 * (g - o):+.1f} pt</td></tr>")
+        table = f"<table>{head}{''.join(rows)}</table>"
+        ggroups = defaultdict(dict)
+        for r in gaps_recs:
+            ggroups[(r["split"], r["index"])][r["policy"]] = r
+        eps = "".join(episode_section(i, k, v, prefix="g") for i, (k, v) in enumerate(sorted(ggroups.items())))
+        return f"""
+<h2>Zero-shot: a wall with three openings</h2>
+<p>The <code>gaps</code> layout from the human study, ported to the feint-sim arena: a wall between the defender's start zone and the goals, with an opening in front of each goal and one on the midline. Neither policy has ever seen a wall; the only cue is the gray bar in the image. Both robots slide along the wall when they hit it (the scripted defender does not plan around it either). Same 560 test_id setups, no re-training.</p>
+{table}
+<p class="how">The wall hurts the scripted defender more than the attacker: it starts just below the wall and cannot step up to the goal line, so even the honest sprint doubles its win rate. Against that easier defender π0.5 still collapses to near the honest floor: it loses 180 of its 251 open-arena wins and gains 50. The reasoning model gives up less than 4 points (111 lost, 90 gained) and keeps its ordering across defender types. Neither policy routes through the openings on purpose; what differs is how much the unfamiliar gray bar disturbs the policy's existing behaviour. Episodes run longer for both (33 to 42 steps on average for Cosmos-Reason2). The videos below show the same three setups as the open-arena section.</p>
+{eps}
+"""
 
     head = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             if a.offline else "")
@@ -203,6 +239,7 @@ a:focus-visible, li:focus-visible {{ outline: 2px solid var(--accent); outline-o
 <p>{n_show} setups replayed with each policy. Click a reasoning line to jump the video to that step; the active line follows playback. The reasoning model samples its text (temperature 0.6), so a replay can end differently from the evaluation run. The Cosmos-Reason2 videos are from the 3-epoch stage 2 checkpoint.</p>
 {episodes}
 
+{gaps_section()}
 <h2>How it was trained</h2>
 <p class="how">Stage 1: full fine-tune of Cosmos-Reason2-2B on reasoning text + 16 discrete action tokens (4,725 steps, 66 min on one H200). Stage 2: VLM frozen, a 0.42B flow-matching action expert reads the VLM's KV cache (stop-gradient) and denoises the (8, 2) velocity chunk (3 epochs: 2,364 steps at batch 64, 23 min; 12-epoch rerun: 18,900 steps at batch 32, 134 min). Recipe after Alpamayo-R1 (NVIDIA, arXiv 2511.00088); model code from the Alpamayo 1.5 release; data from feint-sim 1.6.0. π0.5 baseline: LeRobot port, full fine-tune, best checkpoint at 12k steps.</p>
 </main>
