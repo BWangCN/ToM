@@ -1,6 +1,8 @@
-"""feint_sim arena with the human-study `gaps` obstacle layout: a wall between the defender's start zone and the
-goals with three openings, one centred on each goal and one on the midline. Zero-shot test bed: nothing in the
-dataset or the policies knows about walls; they only see the gray rectangles in the frame.
+"""feint_sim arena with the human-study `gaps` obstacle layout: two wall segments across the middle of the arena
+(x 24-43 % and 57-76 % of the width, as in tom-human-study/game.config.js) leaving a central opening and open
+sides. The wall sits just below the defender's start zone, so the attacker must pick a route before it meets the
+defender. Zero-shot test bed: nothing in the dataset or the policies knows about walls; they only see the gray
+rectangles in the frame.
 
 Robots are treated as discs of radius `robot_r`; a step that would put a disc inside a wall is resolved by sliding
 along the wall (keep the free axis), or by staying put if both axes are blocked. The scripted defender gets the
@@ -15,22 +17,17 @@ from feint_sim.env import check_termination
 from feint_sim.render import draw_frame
 from feint_sim.vla_env import FeintEnv
 
-WALL_Y = 0.78        # wall centre line (arena units, y up); defender starts at y 0.60-0.75, goals at y >= 0.85
+WALL_Y = 0.55        # wall centre line (arena units, y up): mid-arena, just below the defender's start zone (0.60-0.75)
 WALL_T = 0.02        # thickness (human study: 16 px of 900)
-GAP_W = 0.14         # opening width (human study: 14 % of arena width)
+SEGMENTS = ((0.24, 0.43), (0.57, 0.76))   # human study `gaps` middle segments (the short edge stubs are dropped)
 ROBOT_R = 0.03       # half footprint width of the Jackal (0.43 m / 8 m / 2)
 WALL_RGB = (96, 96, 96)
 
 
-def gaps_layout(lay, wall_y=WALL_Y, t=WALL_T, gap=GAP_W):
-    """Rectangles (x0, y0, x1, y1) of the wall with openings centred on G_L, the midline and G_R."""
-    centers = sorted([lay.xL, lay.x_mid, lay.xR])
-    edges = [0.0]
-    for c in centers:
-        edges += [c - gap / 2, c + gap / 2]
-    edges.append(1.0)
+def gaps_layout(lay=None, wall_y=WALL_Y, t=WALL_T, segments=SEGMENTS):
+    """Rectangles (x0, y0, x1, y1) of the two wall segments; independent of the goal positions."""
     y0, y1 = wall_y - t / 2, wall_y + t / 2
-    return [(edges[i], y0, edges[i + 1], y1) for i in range(0, len(edges), 2) if edges[i + 1] > edges[i]]
+    return [(x0, y0, x1, y1) for x0, x1 in segments]
 
 
 def _blocked(x, y, rects, r):

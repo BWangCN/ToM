@@ -68,17 +68,18 @@ without the `<|traj_future_start|>` marker in 800 episodes. About 12.5 s per epi
 
 ### Zero-shot walls (`VLA/feint_gaps/`)
 
-`feint_gaps.env.GapsEnv` ports the human study's `gaps` layout (a wall at y=0.78 with openings in front of each goal and
-on the midline; robots slide along it) onto the same test_id setups. No re-training; the policies only see the gray bar.
+`feint_gaps.env.GapsEnv` ports the human study's `gaps` layout (two wall segments at y=0.55 spanning x 0.24-0.43 and
+0.57-0.76, central opening and open sides; robots slide along them) onto the same test_id setups. No re-training; the
+policies only see the gray bars.
 
 | policy | open test_id | walls test_id |
 |---|---|---|
-| honest sprint | 0.089 | 0.180 |
-| pi0.5 credited 12k | 0.448 | 0.216 |
-| CR2 stage 2 (3 epochs) | 0.325 | 0.287 |
+| honest sprint | 0.089 | 0.009 (186 timeouts) |
+| pi0.5 credited 12k | 0.448 | 0.298 |
+| CR2 stage 2 (3 epochs) | 0.325 | 0.284 |
 
-The wall pins the scripted defender below the goal line, so the honest floor doubles; against that easier defender pi0.5
-still falls to near the floor (180 of 251 wins lost) while CR2 loses under 4 points. Report: `VLA/outputs/report_gaps_test_id.md`.
+The honest sprint hits a segment head-on and stays stuck; both learned policies steer around the segments without
+re-training, pi0.5 -15 points, CR2 -4 points. Report: `VLA/outputs/report_gaps_test_id.md`.
 
 ```bash
 PYTHONPATH=VLA $PY -m feint_gaps.evaluate --policy cr2 --checkpoint VLA/outputs/cr2_stage2_credited/final --n 560 --out VLA/outputs/gaps/cr2_test_id.jsonl
