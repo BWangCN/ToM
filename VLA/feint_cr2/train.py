@@ -76,6 +76,8 @@ def main(argv=None):
     ap.add_argument("--max-examples", type=int, default=None)
     ap.add_argument("--save-steps", type=int, default=500)
     ap.add_argument("--eval-examples", type=int, default=512)
+    ap.add_argument("--save-only-model", action="store_true",
+                    help="checkpoints without optimizer state (~5 GB instead of ~12 GB); no resume, but disk-safe")
     a = ap.parse_args(argv)
     lr = a.lr or (2e-5 if a.stage == 1 else 1e-4)
 
@@ -97,7 +99,7 @@ def main(argv=None):
         gradient_accumulation_steps=a.accum, learning_rate=lr, lr_scheduler_type="cosine", warmup_steps=100,
         num_train_epochs=a.epochs, max_steps=a.max_steps, bf16=True, logging_steps=10,
         eval_strategy="steps" if val_ds else "no", eval_steps=a.save_steps, save_steps=a.save_steps,
-        save_total_limit=3, dataloader_num_workers=4, remove_unused_columns=False, report_to="none", seed=1000,
+        save_total_limit=3, save_only_model=a.save_only_model, dataloader_num_workers=4, remove_unused_columns=False, report_to="none", seed=1000,
         label_names=["labels"], prediction_loss_only=a.stage == 2, eval_accumulation_steps=8,
     )
     i0 = tok.convert_tokens_to_ids("<i0>")

@@ -30,12 +30,12 @@ echo "[$(date)] caches: $(ls $DATA/shard_*.pt | wc -l) train shards, $(ls $VAL/s
 
 if [ ! -f $S1/final/config.json ]; then
   G=$(wait_gpu); echo "[$(date)] stage 1 on GPU $G"
-  CUDA_VISIBLE_DEVICES=$G $PY -m feint_cr2.train --stage 1 --data $DATA --val $VAL --out $S1 --epochs $EPOCHS \
+  CUDA_VISIBLE_DEVICES=$G $PY -m feint_cr2.train --stage 1 --data $DATA --val $VAL --out $S1 --epochs $EPOCHS --save-only-model --save-steps 1000 \
     > VLA/outputs/cr2def_stage1_all.log 2>&1
 fi
 if [ ! -f $S2/final/config.json ]; then
   G=$(wait_gpu); echo "[$(date)] stage 2 on GPU $G"
-  CUDA_VISIBLE_DEVICES=$G $PY -m feint_cr2.train --stage 2 --init $S1/final --data $DATA --val $VAL --out $S2 --epochs $EPOCHS \
+  CUDA_VISIBLE_DEVICES=$G $PY -m feint_cr2.train --stage 2 --init $S1/final --data $DATA --val $VAL --out $S2 --epochs $EPOCHS --save-only-model --save-steps 1000 \
     > VLA/outputs/cr2def_stage2_all.log 2>&1
 fi
 G=$(wait_gpu); echo "[$(date)] eval on GPU $G"
