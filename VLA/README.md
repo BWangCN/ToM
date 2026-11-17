@@ -97,3 +97,34 @@ stage 2 2,364 steps (3 epochs, lr 1e-4, bs 64, 23 min, final val flow loss 0.285
 (`--epochs 12 --save-steps 1000`, 18,900 steps at bs 32, 134 min) reaches val flow loss 0.258 (min 0.250 at 14k) and plateaus
 after ~5 epochs; it gains +0.03 on test_id and loses -0.025 on test_ood (within noise for 240 episodes). Not done yet: the
 reasoning-action consistency metric (needs the expert chunk per val example), and sweeps of `n_action_steps` / temperature.
+
+## feint_def (defender-side dataset, 2026-11-17)
+
+`VLA/feint_def/` derives a **defender** (orange robot) imitation dataset from the same released episodes, with the
+same frames, fps, 8-step chunking and LeRobot feature layout as the attacker sets. Only the role changes:
+
+| | attacker (`feint_pi05.convert`) | defender (`feint_def.convert`) |
+|---|---|---|
+| image | top-down frame | same frame |
+| task prompt | "You are the blue robot. Your goal is the LEFT/RIGHT green square. ..." | "You are the orange robot. The blue robot is heading for one of the two green squares, but you are not told which. Intercept it before it gets there." |
+| state | attacker [x, y, theta, v, omega] | defender [x, y, theta, v, omega] |
+| action | `action_clean` (expert command before noise) | clean `rules.command` of the GreedyDefender, recomputed from the logged belief, the tau-delayed attacker state and the layout (`feint_def.labels`) |
+
+The logged `oracle.def_cmd` carries the simulator's command noise (sigma_cmd 0.05 per axis); the recomputation removes
+it. Check on 300 train episodes: GUARD/ENGAGE mode agreement 1.000, residual vs the logged command mean 0.0001, std
+0.0497. The rule plays the same whether it wins or loses, so the default filter is `all` (`def_win`, `att_win`,
+`feint` also exist).
+
+| dataset | episodes | steps | GUARD / ENGAGE steps |
+|---|---|---|---|
+| `feint/def_train_all` | 3800 | 132,186 | 73,970 / 58,216 |
+| `feint/def_val_all` | 360 | 12,614 | 6,996 / 5,618 |
+
+```bash
+PYTHONPATH=VLA $PY -m feint_def.labels check --split train --n 300
+PYTHONPATH=VLA $PY -m feint_def.convert --split train --filter all      # -> VLA/lerobot_data/feint/def_train_all
+PYTHONPATH=VLA $PY -m feint_def.convert --split val --filter all
+```
+
+Not done yet: training a defender policy on it, a `FeintEnv` subclass that lets a VLA drive the defender, and the
+Cosmos-Reason2 branch (defender CoC from `def_belief`/`def_mode` and the attacker's logged intent).
