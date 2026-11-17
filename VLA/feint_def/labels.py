@@ -59,9 +59,10 @@ def defender_steps(ep_dir):
         o = l["oracle"]
         cx, cy, mode = rules.command(d["p"][0], d["p"][1], o["def_belief"], att[i], lay, R, v_max, depth, law,
                                      age=t - i)
+        est = rules.extrapolate(att[i], t - i, R)
         out.append({"t": t, "state": [d["p"][0], d["p"][1], d["theta"], d["speed"], d["omega"]],
                     "action": [cx, cy], "action_noisy": o["def_cmd"], "mode": mode, "mode_logged": o["def_mode"],
-                    "belief": o["def_belief"], "err_burst": o["err_burst"]})
+                    "belief": o["def_belief"], "err_burst": o["err_burst"], "att_est": [est[0], est[1]]})
     return meta, out
 
 
