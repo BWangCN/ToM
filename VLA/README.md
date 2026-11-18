@@ -126,5 +126,45 @@ PYTHONPATH=VLA $PY -m feint_def.convert --split train --filter all      # -> VLA
 PYTHONPATH=VLA $PY -m feint_def.convert --split val --filter all
 ```
 
-Not done yet: training a defender policy on it, a `FeintEnv` subclass that lets a VLA drive the defender, and the
-Cosmos-Reason2 branch (defender CoC from `def_belief`/`def_mode` and the attacker's logged intent).
+### Cosmos-Reason2 defender (results, 2026-11-18)
+
+Same recipe as the attacker track: stage 1 VLM SFT on CoC + 16 trajectory tokens (3 epochs, 12,393 steps, 3 h 8 min,
+eval loss 0.552), stage 2 frozen VLM + flow action expert (3 epochs, 1 h 31 min, eval loss 0.183). The defender CoC
+(`feint_def.coc`) is built only from what the rule itself knows: belief lean, range, lag, GUARD/ENGAGE mode. No goal
+information. `feint_def.env.DefenderEnv` lets the VLA drive the defender against the scripted expert attacker; with the
+scripted defender it reproduces the released episodes exactly (560/560 outcomes and lengths agree).
+
+Evaluation on the released `test_id` episodes (560 of 562 indices resolvable; defender win = attacker does not reach a goal):
+
+| policy | defender win rate | 95% CI | mean length |
+|---|---|---|---|
+| scripted `GreedyDefender` (the expert the dataset was generated with) | 0.689 | 0.650–0.726 | 34.4 |
+| `cr2def` (stage 2 final, n_action_steps default) | **0.804** | 0.769–0.834 | 31.3 |
+
+Paired: both win 328, cr2def only 122, scripted only 58, neither 52 (McNemar chi2 22.1, p < 1e-5). Breakdown:
+
+| condition | n | cr2def | scripted |
+|---|---|---|---|
+| tau 1 / 2 / 4 / 5 | 130 / 151 / 136 / 143 | .846 / .795 / .779 / .797 | .785 / .742 / .610 / .622 |
+| rho 0.8 / 0.95 / 1.1 / 1.25 | 124 / 132 / 154 / 150 | .629 / .773 / .851 / .927 | .556 / .659 / .714 / .800 |
+| law bearing / pure | 280 / 280 | .796 / .811 | .779 / .600 |
+| lag bucket 0 / tau / tau+2 | 292 / 136 / 132 | .818 / .787 / .788 | .651 / .713 / .750 |
+| attacker feinted (JAB or CUT) no / yes | 47 / 513 | .426 / .838 | .511 / .706 |
+
+The student beats its own teacher by 11.5 points. The gain is concentrated where the teacher is weakest: large tau
+(the VLA sees the current frame, so the tau-delayed observation in its state/prompt is not what limits it), the `pure`
+intercept law, and no-lag episodes. The one place it is worse is the 47 episodes where the attacker never feints
+(0.43 vs 0.51): the imitated policy over-commits to an intercept the honest attacker simply outruns. Caveats: the
+attacker is the scripted expert with its own feint styles, not a learned attacker; the defender was never evaluated
+against the fine-tuned attacker VLAs; `test_ood` has not been run; a single seed.
+
+```bash
+bash VLA/feint_def/run_cr2.sh            # caches -> stage 1 -> stage 2 -> eval (pipeline.log in VLA/outputs/cr2def)
+PYTHONPATH=VLA $PY -m feint_def.evaluate --policy cr2 --checkpoint VLA/outputs/cr2def_stage2_all/final \
+    --split test_id --dataset-indices --n 562 --label cr2def --out VLA/outputs/cr2def/cr2def_test_id.jsonl
+PYTHONPATH=VLA $PY -m feint_def.evaluate --policy scripted --split test_id --dataset-indices --n 562 --check
+```
+
+Not done yet: `test_ood`, the fine-tuned attacker vs the fine-tuned defender, and a π0.5 defender (deliberately
+skipped: π0.5 is kept as the attacker baseline only).
+
