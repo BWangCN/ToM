@@ -33,12 +33,19 @@ def dataset_indices(split, dataset_root=DATASET_ROOT):
 
 
 def run(kind, checkpoint=None, split="test_id", start=0, n=562, n_action_steps=2, label=None, temperature=0.6,
-        indices=None):
+        indices=None, defender_tau=None, defender_sigma_cmd=None):
+    """defender_tau / defender_sigma_cmd override the scripted GreedyDefender's observation lag and command noise
+    (fair-comparison controls: the VLA defender sees the current frame and was trained on clean commands)."""
     env = DefenderEnv(split)
     act, reset = make_policy(kind, checkpoint, n_action_steps, env, temperature)
     rows = []
     for i in (indices if indices is not None else range(start, start + n)):
         obs = env.reset(i)
+        if defender_tau is not None:
+            dt = env.setup["defender_type"]
+            obs = env.reset(i, defender_type=(int(defender_tau),) + tuple(dt[1:]))
+        if defender_sigma_cmd is not None:
+            env.defender.sigma_cmd = float(defender_sigma_cmd)
         if reset:
             reset()
         modes = Counter()
@@ -47,6 +54,7 @@ def run(kind, checkpoint=None, split="test_id", start=0, n=562, n_action_steps=2
             modes[obs["info"]["attacker_mode"]] += 1
         info = obs["info"]
         rows.append({"index": i, "split": split, "policy": label or kind, "outcome": info["outcome"],
+                     "defender_type_logged": list(env.setup["defender_type"]),
                      "defender_win": info["outcome"] != "win", "length": obs["t"], "defender": info["defender"],
                      "lag_bucket": info["lag_bucket"], "honest_control": info["honest_control"],
                      "attacker_modes": dict(modes), "true_goal": info["true_goal"]})
@@ -89,12 +97,14 @@ def main(argv=None):
     ap.add_argument("--temperature", type=float, default=0.6)
     ap.add_argument("--label", default=None)
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--defender-tau", type=int, default=None, help="scripted defender: override observation lag (0 = sees the current attacker state)")
+    ap.add_argument("--defender-sigma-cmd", type=float, default=None, help="scripted defender: override command noise (0 = clean rule)")
     ap.add_argument("--dataset-indices", action="store_true",
                     help="evaluate the released episodes of the split ([start:start+n] of them) instead of indices start..start+n")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     idx = dataset_indices(a.split)[a.start:a.start + a.n] if a.dataset_indices else None
-    rows = run(a.policy, a.checkpoint, a.split, a.start, a.n, a.n_action_steps, a.label, a.temperature, indices=idx)
+    rows = run(a.policy, a.checkpoint, a.split, a.start, a.n, a.n_action_steps, a.label, a.temperature, indices=idx, defender_tau=a.defender_tau, defender_sigma_cmd=a.defender_sigma_cmd)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     with open(a.out, "w") as f:
         for r in rows:

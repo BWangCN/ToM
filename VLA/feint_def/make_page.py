@@ -57,7 +57,11 @@ def episode_card(rec, vid_id, src, with_timeline):
 
 def build(rows_dir, showcase, indices, embed):
     A, B = load(Path(rows_dir) / "cr2def_test_id.jsonl"), load(Path(rows_dir) / "scripted_test_id.jsonl")
-    idx = sorted(set(A) & set(B))
+    T0 = load(Path(rows_dir) / "scripted_tau0_test_id.jsonl")
+    idx = sorted(set(A) & set(B) & set(T0))
+    t0_rate = rate([T0[i] for i in idx])
+    t0a = sum(A[i]["defender_win"] and not T0[i]["defender_win"] for i in idx)
+    t0b = sum(T0[i]["defender_win"] and not A[i]["defender_win"] for i in idx)
     both = sum(A[i]["defender_win"] and B[i]["defender_win"] for i in idx)
     oa = sum(A[i]["defender_win"] and not B[i]["defender_win"] for i in idx)
     ob = sum(B[i]["defender_win"] and not A[i]["defender_win"] for i in idx)
@@ -70,13 +74,16 @@ def build(rows_dir, showcase, indices, embed):
          f"<table><tr><th>Defender</th><th>Defender win rate, test_id ({len(idx)})</th><th>Mean length</th></tr>"
          f"<tr><td>Scripted GreedyDefender (the teacher; reproduces the dataset episodes exactly)</td><td class='num'>{rate([B[i] for i in idx])*100:.1f}%</td>"
          f"<td class='num'>{sum(B[i]['length'] for i in idx)/len(idx):.1f}</td></tr>"
+         f"<tr><td>Scripted GreedyDefender with its observation lag removed (τ = 0: sees the current attacker state, as the VLA does)</td><td class='num'>{t0_rate*100:.1f}%</td>"
+         f"<td class='num'>{sum(T0[i]['length'] for i in idx)/len(idx):.1f}</td></tr>"
          f"<tr class='hl'><td>Cosmos-Reason2 defender (stage 2, 3 epochs)</td><td class='num'>{rate([A[i] for i in idx])*100:.1f}%</td>"
          f"<td class='num'>{sum(A[i]['length'] for i in idx)/len(idx):.1f}</td></tr></table>",
-         f"<p class='how'>Paired on the same {len(idx)} setups: both intercept {both}, only the fine-tuned defender {oa}, only the scripted one {ob}, "
-         f"neither {len(idx)-both-oa-ob} (McNemar χ² = {(abs(oa-ob)-1)**2/(oa+ob):.1f}). The student beats its teacher by "
-         f"{(rate([A[i] for i in idx])-rate([B[i] for i in idx]))*100:.1f} points, and the gain sits where the teacher is weakest: "
-         "long reaction lag, the <code>pure</code> pursuit law, and episodes with no observation lag. It is worse only when the attacker "
-         "never feints: there it commits to an intercept the honest runner simply outruns.</p>"]
+         f"<p class='how'>Paired on the same {len(idx)} setups against the logged teacher: both intercept {both}, only the fine-tuned defender {oa}, only the scripted one {ob}, "
+         f"neither {len(idx)-both-oa-ob} (McNemar χ² = {(abs(oa-ob)-1)**2/(oa+ob):.1f}). But that comparison is not fair: the rule reads the attacker τ steps late, the VLA sees the current frame. "
+         f"Give the teacher the same view (τ = 0) and it reaches {t0_rate*100:.1f}%, the student's number; paired, {t0a} episodes go to the student and {t0b} to the no-lag teacher. "
+         "The fine-tuned defender has therefore learned a policy as good as its teacher would be with its eyes open, and no better. It is not the same policy: the no-lag teacher's "
+         "result depends on its pursuit law (bearing 91.8%, pure 68.9%) while the student, which cannot see the law, plays one blend (79.6% / 81.1%). It is worse than every teacher "
+         "variant when the attacker never feints, where it commits to an intercept the honest runner outruns.</p>"]
     s.append(breakdown("By defender reaction lag τ (test_id)", A, B, idx, lambda r: f"τ {r['defender']['tau']}"))
     s.append(breakdown("By defender athleticism ρ (test_id)", A, B, idx, lambda r: f"ρ {r['defender']['rho']}"))
     s.append(breakdown("By pursuit law and observation lag", A, B, idx, lambda r: f"{r['defender']['law']} · lag {r['lag_bucket']}"))

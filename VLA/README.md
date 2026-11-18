@@ -151,12 +151,24 @@ Paired: both win 328, cr2def only 122, scripted only 58, neither 52 (McNemar chi
 | lag bucket 0 / tau / tau+2 | 292 / 136 / 132 | .818 / .787 / .788 | .651 / .713 / .750 |
 | attacker feinted (JAB or CUT) no / yes | 47 / 513 | .426 / .838 | .511 / .706 |
 
-The student beats its own teacher by 11.5 points. The gain is concentrated where the teacher is weakest: large tau
-(the VLA sees the current frame, so the tau-delayed observation in its state/prompt is not what limits it), the `pure`
-intercept law, and no-lag episodes. The one place it is worse is the 47 episodes where the attacker never feints
-(0.43 vs 0.51): the imitated policy over-commits to an intercept the honest attacker simply outruns. Caveats: the
-attacker is the scripted expert with its own feint styles, not a learned attacker; the defender was never evaluated
-against the fine-tuned attacker VLAs; `test_ood` has not been run; a single seed.
+**Fair comparison (2026-11-18).** The 11.5-point gap over the logged teacher is an observation advantage, not a
+better policy: the GreedyDefender reads the attacker state tau steps late, while the VLA sees the current frame.
+Re-running the teacher on the same episodes with the lag removed (`--defender-tau 0`) and/or its command noise removed
+(`--defender-sigma-cmd 0`):
+
+| defender (test_id, 560) | win rate | by logged tau 1 / 2 / 4 / 5 | bearing / pure |
+|---|---|---|---|
+| teacher as logged (tau, sigma_cmd 0.05) | 0.689 | .785 / .742 / .610 / .622 | .779 / .600 |
+| teacher, clean commands | 0.725 | .792 / .788 / .640 / .678 | .821 / .629 |
+| teacher, tau = 0 | **0.804** | .785 / .808 / .750 / .867 | .918 / .689 |
+| teacher, tau = 0 + clean | 0.796 | .823 / .801 / .750 / .811 | .914 / .679 |
+| student cr2def | **0.804** | .846 / .795 / .779 / .797 | .796 / .811 |
+
+Student vs no-lag teacher, paired: 70 episodes each way (McNemar 0.01). So the student matches the no-lag teacher
+exactly on aggregate. It is not the same policy, though: the teacher's win rate depends on its pursuit law (bearing
+0.92 vs pure 0.69 at tau 0) while the student, which cannot observe the law, plays one blend that lands at 0.80 / 0.81.
+It is also worse than every teacher variant on the 47 episodes where the attacker never feints (0.43). Caveats: the
+attacker is the scripted expert with its own feint styles, not a learned attacker; a single seed.
 
 ```bash
 bash VLA/feint_def/run_cr2.sh            # caches -> stage 1 -> stage 2 -> eval (pipeline.log in VLA/outputs/cr2def)
