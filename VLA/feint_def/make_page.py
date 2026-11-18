@@ -1,4 +1,4 @@
-"""Build the defender section of the results page (HTML fragment) from the eval rows and the showcase recordings.
+"""Build the defender section (and, with `duel` as first arg, the learned-vs-learned section) of the results page (HTML fragment) from the eval rows and the showcase recordings.
 
 PYTHONPATH=VLA python -m feint_def.make_page --rows VLA/outputs/cr2def --showcase VLA/outputs/cr2def/showcase \
     --indices 263 518 211 --out VLA/outputs/cr2def/defender_section.html [--embed]
@@ -119,5 +119,101 @@ def main(argv=None):
     print(a.out, Path(a.out).stat().st_size, "bytes")
 
 
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Learned attacker vs learned defender (feint_def.duel)
+
+ATT_NAMES = {"honest": "Honest sprint", "scripted": "Rule-based expert (data generator)", "cr2": "Cosmos-Reason2 attacker (stage 2, 3 epochs)"}
+DEF_NAMES = {"scripted": "Scripted GreedyDefender", "cr2def": "Cosmos-Reason2 defender"}
+
+
+def _aw(r):
+    return r["outcome"] == "win"
+
+
+def duel_card(rec, vid_id, src):
+    pill = "<span class='pill win'>attacker scored</span>" if _aw(rec) else "<span class='pill loss'>intercepted</span>"
+    s = [f"<figure class='card'><video id='{vid_id}' src='{src}' muted playsinline loop controls preload='metadata'></video>",
+         f"<figcaption>{pill} <b>Cosmos-Reason2 attacker vs Cosmos-Reason2 defender</b> · {rec['length']} steps</figcaption>"]
+    for who, key in (("Attacker (blue)", "att_reasoning"), ("Defender (orange)", "def_reasoning")):
+        s.append(f"<p class='note'><b>{who}</b></p><ol class='timeline' data-video='{vid_id}'>")
+        for st in rec[key]:
+            s.append(f"<li data-t='{st['t']}'><span class='t'>t={st['t']}</span><pre>{html.escape(st['reasoning'])}</pre></li>")
+        s.append("</ol>")
+    s.append("</figure>")
+    return "".join(s)
+
+
+def build_duel(duel_dir, rows_dir, reference_honest, showcase, indices, embed):
+    D, O = Path(duel_dir), Path(rows_dir)
+    M = {("cr2", "cr2def"): load(D / "cr2_vs_cr2def.jsonl"), ("cr2", "scripted"): load(D / "cr2_vs_scripteddef.jsonl"),
+         ("honest", "cr2def"): load(D / "honest_vs_cr2def.jsonl"), ("scripted", "cr2def"): load(O / "cr2def_test_id.jsonl"),
+         ("scripted", "scripted"): load(O / "scripted_test_id.jsonl"), ("honest", "scripted"): load(reference_honest)}
+    idx = sorted(set.intersection(*[set(v) for v in M.values()]))
+    def wr(k):
+        return sum(_aw(M[k][i]) for i in idx) / len(idx)
+    s = ["<h2>Learned attacker vs learned defender</h2>",
+         "<p>Both robots driven by fine-tuned policies in the same arena, same released setups. Each cell is the <b>attacker's</b> win rate; "
+         "the defender's is one minus that. The scripted pair is the dataset itself; the Cosmos-Reason2 attacker is the 3-epoch stage 2 "
+         "checkpoint from the top of the page, the defender the one from the previous section. Each policy was trained only against "
+         "its scripted opponent and had never met the other learned policy.</p>",
+         f"<table><tr><th>Attacker ↓ · Defender →</th><th>{DEF_NAMES['scripted']}</th><th>{DEF_NAMES['cr2def']}</th></tr>"]
+    for a in ("honest", "scripted", "cr2"):
+        hl = " class='hl'" if a == "cr2" else ""
+        s.append(f"<tr{hl}><td>{ATT_NAMES[a]}</td><td class='num'>{wr((a,'scripted'))*100:.1f}%</td><td class='num'>{wr((a,'cr2def'))*100:.1f}%</td></tr>")
+    s.append("</table>")
+    A, B = M[("cr2", "cr2def")], M[("cr2", "scripted")]
+    oa = sum(_aw(B[i]) and not _aw(A[i]) for i in idx); ob = sum(_aw(A[i]) and not _aw(B[i]) for i in idx)
+    s.append(f"<p class='how'>Swapping the scripted defender for the fine-tuned one costs every attacker about a third of its wins: the honest sprint "
+             f"falls from {wr(('honest','scripted'))*100:.1f}% to {wr(('honest','cr2def'))*100:.1f}%, the rule-based expert from {wr(('scripted','scripted'))*100:.1f}% to "
+             f"{wr(('scripted','cr2def'))*100:.1f}%, the Cosmos-Reason2 attacker from {wr(('cr2','scripted'))*100:.1f}% to {wr(('cr2','cr2def'))*100:.1f}% "
+             f"(paired: {oa} setups it wins only against the scripted defender, {ob} only against the learned one). The learned attacker still beats the learned "
+             "defender more often than the expert that taught it does (23.4% vs 19.6%), so the ordering of the attackers survives the change of opponent. "
+             f"Episodes are shorter against the learned defender ({sum(A[i]['length'] for i in idx)/len(idx):.1f} vs {sum(B[i]['length'] for i in idx)/len(idx):.1f} steps): it closes earlier.</p>")
+    # breakdown by the setup's defender type (for the learned defender only rho matters: it sets the orange robot's speed)
+    def brk(title, f, note):
+        g = collections.defaultdict(list)
+        for i in idx:
+            g[f(A[i])].append(i)
+        ks = sorted(g, key=str)
+        out = [f"<h3>{title}</h3><div class='scroll'><table><tr><th>Cosmos-Reason2 attacker vs</th>" + "".join(f"<th>{html.escape(str(k))}</th>" for k in ks) + "</tr>"]
+        for lab, R in ((DEF_NAMES["scripted"], B), (DEF_NAMES["cr2def"], A)):
+            out.append(f"<tr><td>{lab}</td>" + "".join(cell(sum(_aw(R[i]) for i in g[k]) / len(g[k]), len(g[k])) for k in ks) + "</tr>")
+        out.append(f"</table></div><p class='note'>{note}</p>")
+        return "".join(out)
+    s.append(brk("By the setup's defender reaction lag τ", lambda r: f"τ {r['defender']['tau']}",
+                 "τ only applies to the scripted defender. Against it the attacker's win rate climbs with the lag (24.6% → 44.8%); the learned defender has no lag, and the attacker's rate is flat (22–25%)."))
+    s.append(brk("By defender athleticism ρ (speed ratio; applies to both defenders)", lambda r: f"ρ {r['defender']['rho']}",
+                 "ρ sets the orange robot's top speed for both defenders. The learned defender's edge grows with speed: at ρ 1.25 it holds the attacker to 10.0% (scripted: 22.7%)."))
+    s.append("<h3>Episodes</h3><p>The same setups as above plus one the attacker won, both policies reasoning. Two timelines share each video: the attacker's three lines and the defender's. "
+             "Click a line to jump the video to that step.</p>")
+    for k, i in enumerate(indices):
+        rec = json.load(open(Path(showcase) / f"cr2_vs_cr2def_test_id_{i:03d}.json")); d = rec["defender"]
+        name = f"cr2_vs_cr2def_test_id_{i:03d}.mp4"
+        src = ("data:video/mp4;base64," + base64.b64encode((Path(showcase) / name).read_bytes()).decode()) if embed else f"video/{name}"
+        s.append(f"<section class='episode'><h3>test_id episode {i} · attacker's goal {rec['true_goal']} · ρ={d['rho']}</h3>"
+                 f"<p class='inst'>“{html.escape(rec['att_instruction'])}” / “{html.escape(rec['def_instruction'])}”</p><div class='cards'>{duel_card(rec, f'u{k}', src)}</div></section>")
+    return "\n".join(s) + "\n\n"
+
+
+def main_duel(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--duel", default="VLA/outputs/duel")
+    ap.add_argument("--rows", default="VLA/outputs/cr2def")
+    ap.add_argument("--honest", default="VLA/outputs/reference/honest_test_id.jsonl")
+    ap.add_argument("--showcase", default="VLA/outputs/duel/showcase")
+    ap.add_argument("--indices", type=int, nargs="+", default=[16, 263, 518, 211])
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--embed", action="store_true")
+    a = ap.parse_args(argv)
+    Path(a.out).write_text(build_duel(a.duel, a.rows, a.honest, a.showcase, a.indices, a.embed))
+    print(a.out, Path(a.out).stat().st_size, "bytes")
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "duel":
+        main_duel(sys.argv[2:])
+    else:
+        main()

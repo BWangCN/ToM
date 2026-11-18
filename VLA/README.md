@@ -177,6 +177,33 @@ PYTHONPATH=VLA $PY -m feint_def.evaluate --policy cr2 --checkpoint VLA/outputs/c
 PYTHONPATH=VLA $PY -m feint_def.evaluate --policy scripted --split test_id --dataset-indices --n 562 --check
 ```
 
-Not done yet: `test_ood`, the fine-tuned attacker vs the fine-tuned defender, and a π0.5 defender (deliberately
-skipped: π0.5 is kept as the attacker baseline only).
+### Learned attacker vs learned defender (2026-11-18)
+
+`feint_def.duel` runs both robots from external policies (`DuelEnv`, a `DefenderEnv` whose attacker is also external;
+scripted-vs-scripted reproduces the dataset outcomes 20/20). Attacker win rate on the 560 released test_id setups:
+
+| attacker ↓ · defender → | scripted GreedyDefender | Cosmos-Reason2 defender |
+|---|---|---|
+| honest sprint | 0.089 | 0.039 |
+| rule-based expert (data generator) | 0.311 | 0.196 |
+| Cosmos-Reason2 attacker (stage 2, 3 ep) | 0.352 | **0.234** |
+
+The learned defender takes about a third of every attacker's wins (CR2 attacker paired: 147 setups won only vs the
+scripted defender, 81 only vs the learned one). The attacker ordering survives the change of opponent (learned
+attacker 0.234 > expert 0.196 > honest 0.039 against the learned defender). Against the scripted defender the CR2
+attacker's win rate climbs with tau (0.25 → 0.45); against the learned defender, which has no lag, it is flat
+(0.22–0.25). rho sets the orange robot's speed for both defenders; at rho 1.25 the learned defender holds the
+attacker to 0.100 (scripted 0.227). The CR2-vs-scripted rerun (0.352) is a second sample of the 0.325 in the attacker
+table above (temperature 0.6 sampling). Neither policy was trained against the other. The π0.5 attacker is not in the
+matrix: it lives in the `lerobot` env and the pipe server `feint_pi05.serve` is not working yet (user: skip for now).
+
+```bash
+PYTHONPATH=VLA $PY -m feint_def.duel --attacker cr2 --defender cr2 --dataset-indices --n 562 --out VLA/outputs/duel/cr2_vs_cr2def.jsonl
+PYTHONPATH=VLA $PY -m feint_def.duel --attacker cr2 --defender cr2 --record-indices 16 263 518 211 --record-dir VLA/outputs/duel/showcase
+PYTHONPATH=VLA $PY -m feint_def.make_page duel --out duel_section.html     # results-page section
+```
+
+Not done yet: `test_ood` (low value for the defender: only the scripted side's parameters change), a π0.5 attacker
+in the duel, a π0.5 defender (deliberately skipped: π0.5 is kept as the attacker baseline only), and the lagged-frame
+control for the defender student (train the VLA on frames delayed by tau).
 
