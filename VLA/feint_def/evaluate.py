@@ -20,8 +20,12 @@ def make_policy(kind, checkpoint, n_action_steps, env, temperature=0.6, l2=None)
         return scripted_policy(env), None
     if kind == "l2":
         from .l2_defender import l2_policy
-        l2 = l2 or {}
-        return l2_policy(env, hedge=l2.get("hedge", 0.5), patience=l2.get("patience", True), lag=l2.get("lag"), counter=l2.get("counter", 0.0)), None
+        from .l2_defender import VARIANTS
+        l2 = dict(l2 or {})
+        knobs = dict(VARIANTS[l2.pop("variant", "passive")])
+        lag = l2.pop("lag", None)
+        knobs.update({k: v for k, v in l2.items() if v is not None})
+        return l2_policy(env, lag=lag, **knobs), None
     if kind == "cr2":
         from feint_cr2.policy import load_policy
         p = load_policy(checkpoint, n_action_steps=n_action_steps, temperature=temperature)
@@ -93,9 +97,10 @@ def check_against_dataset(rows, split, dataset_root=DATASET_ROOT):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--policy", choices=("scripted", "cr2", "l2"), required=True)
-    ap.add_argument("--l2-hedge", type=float, default=0.5)
-    ap.add_argument("--l2-no-patience", action="store_true")
-    ap.add_argument("--l2-counter", type=float, default=0.0)
+    ap.add_argument("--l2-variant", default="passive", help="passive | bait | both (feint_def.l2_defender.VARIANTS)")
+    ap.add_argument("--l2-hedge", type=float, default=None)
+    ap.add_argument("--l2-catch", type=float, default=None)
+    ap.add_argument("--l2-read-dist", type=float, default=None)
     ap.add_argument("--l2-lag", type=int, default=None, help="attacker's lag of me assumed by the mirror ToM (default: the episode's true lag)")
     ap.add_argument("--checkpoint", default=None)
     ap.add_argument("--split", default="test_id")
@@ -113,7 +118,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     idx = dataset_indices(a.split)[a.start:a.start + a.n] if a.dataset_indices else None
     rows = run(a.policy, a.checkpoint, a.split, a.start, a.n, a.n_action_steps, a.label, a.temperature, indices=idx, defender_tau=a.defender_tau, defender_sigma_cmd=a.defender_sigma_cmd,
-               l2={"hedge": a.l2_hedge, "patience": not a.l2_no_patience, "lag": a.l2_lag, "counter": a.l2_counter})
+               l2={"variant": a.l2_variant, "hedge": a.l2_hedge, "catch": a.l2_catch, "read_dist": a.l2_read_dist, "lag": a.l2_lag})
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     with open(a.out, "w") as f:
         for r in rows:

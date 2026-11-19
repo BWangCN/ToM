@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Level-2 defender Cosmos-Reason2 pipeline: wait for feint_def.generate_l2 episodes -> token caches (6 train parts + val)
+# Level-2 defender Cosmos-Reason2 pipeline (VARIANT=passive|bait|both, default passive): wait for feint_def.generate_l2 episodes -> token caches (6 train parts + val)
 # -> stage 1 -> stage 2 -> closed-loop eval vs the scripted expert attacker (test_id) -> duel vs the CR2 attacker.
 set -eu
 cd "$(dirname "$0")/../.."
 PY=${PY:-$HOME/miniconda3/envs/cosmos/bin/python}
 export PYTHONPATH=VLA TOKENIZERS_PARALLELISM=false
-L=VLA/outputs/l2def
-EPIS=VLA/l2_data/episodes
-DATA=VLA/cr2_data/l2def_train
-VAL=VLA/cr2_data/l2def_val
-S1=VLA/outputs/cr2l2def_stage1
-S2=VLA/outputs/cr2l2def_stage2
+V=${VARIANT:-passive}           # feint_def.l2_defender.VARIANTS key
+L=VLA/outputs/l2def/$V
+EPIS=VLA/l2_data/$V/episodes
+DATA=VLA/cr2_data/l2def_${V}_train
+VAL=VLA/cr2_data/l2def_${V}_val
+S1=VLA/outputs/cr2l2def_${V}_stage1
+S2=VLA/outputs/cr2l2def_${V}_stage2
+mkdir -p $L
 EPOCHS=${EPOCHS:-3}
 MIN_FREE_MB=${MIN_FREE_MB:-60000}
 NPARTS=6
@@ -42,9 +44,9 @@ if [ ! -f $S2/final/config.json ]; then
   CUDA_VISIBLE_DEVICES=$G $PY -m feint_cr2.train --stage 2 --init $S1/final --data $DATA --val $VAL --out $S2 --epochs $EPOCHS --save-only-model --save-steps 1000 > $L/stage2.log 2>&1
 fi
 G=$(wait_gpu); log "eval cr2l2def vs scripted attacker on GPU $G"
-CUDA_VISIBLE_DEVICES=$G $PY -m feint_def.evaluate --policy cr2 --checkpoint $S2/final --split test_id --dataset-indices --n 562 --label cr2l2def \
+CUDA_VISIBLE_DEVICES=$G $PY -m feint_def.evaluate --policy cr2 --checkpoint $S2/final --split test_id --dataset-indices --n 562 --label cr2l2def_$V \
   --out $L/cr2l2def_test_id.jsonl > $L/eval_cr2l2def_test_id.log 2>&1
 G=$(wait_gpu); log "duel cr2 attacker vs cr2l2def on GPU $G"
 CUDA_VISIBLE_DEVICES=$G $PY -m feint_def.duel --attacker cr2 --defender cr2 --def-checkpoint $S2/final --dataset-indices --n 562 \
-  --out VLA/outputs/duel/cr2_vs_cr2l2def.jsonl > VLA/outputs/duel/cr2_vs_cr2l2def.log 2>&1
+  --out VLA/outputs/duel/cr2_vs_cr2l2def_$V.jsonl > VLA/outputs/duel/cr2_vs_cr2l2def_$V.log 2>&1
 log "done"

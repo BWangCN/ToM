@@ -1,7 +1,7 @@
 """Re-simulate the released episodes with the level-2 defender (feint_def.l2_defender) and write a defender-side
 episode log in the dataset's layout: frames/tNNN.png (what the defender policy saw), states.jsonl, meta.json.
 
-PYTHONPATH=VLA python -m feint_def.generate_l2 --split train --part 0 --nparts 12 --out VLA/l2_data/episodes
+PYTHONPATH=VLA python -m feint_def.generate_l2 --variant both --split train --part 0 --nparts 12   # -> VLA/l2_data/both/episodes
 """
 from __future__ import annotations
 
@@ -17,12 +17,10 @@ from feint_sim import rules
 
 from .env import DefenderEnv
 from .evaluate import dataset_indices
-from .l2_defender import l2_policy
-
-L2_KNOBS = {"hedge": 0.5, "patience": True, "counter": 0.0}
+from .l2_defender import VARIANTS, l2_policy
 
 
-def run_episode(env, index, pol, ep_dir):
+def run_episode(env, index, pol, ep_dir, variant):
     (ep_dir / "frames").mkdir(parents=True, exist_ok=True)
     obs = env.reset(index)
     R = rules.RuleConsts(env.cfg)
@@ -35,7 +33,8 @@ def run_episode(env, index, pol, ep_dir):
         t = obs["t"]
         i = max(t - tau, 0)
         est = rules.extrapolate(env.hist[i], t - i, R)
-        l2 = {k: info["l2"][k] for k in ("b_hat", "att_reads_side", "cut_open", "bait", "held_engage", "b_eff", "att_tau_hat", "att_type_entropy")}
+        l2 = {k: info["l2"][k] for k in ("b_hat", "att_reads_side", "cut_open", "bait", "bait_state", "bait_side", "tag", "held_engage",
+                                          "b_eff", "att_tau_hat", "att_type_entropy", "sell")}
         rows.append({"t": t, "state": obs["state"], "action": list(info["clean"]), "action_noisy": list(info["def_cmd"]),
                      "mode": info["def_mode"], "belief": info["def_belief"], "att_est": [est[0], est[1]],
                      "attacker_pos": obs["info"]["attacker_pos"], "l2": l2, "image": f"frames/t{t:03d}.png"})
@@ -45,7 +44,7 @@ def run_episode(env, index, pol, ep_dir):
         rows[-1]["attacker_mode"] = obs["info"]["attacker_mode"]
     inf = obs["info"]
     meta = {"index": index, "split": env.split, "seed": env.setup["seed"], "true_goal": inf["true_goal"],
-            "defender": dict(inf["defender"], role="L2", **L2_KNOBS), "lag_bucket": inf["lag_bucket"],
+            "defender": dict(inf["defender"], role="L2", variant=variant, **VARIANTS[variant]), "lag_bucket": inf["lag_bucket"],
             "honest_control": inf["honest_control"], "outcome": inf["outcome"], "length": obs["t"],
             "attacker_modes": dict(modes), "layout": env.lay.to_dict()}
     with open(ep_dir / "states.jsonl", "w") as f:
@@ -61,17 +60,19 @@ def main(argv=None):
     ap.add_argument("--part", type=int, default=0)
     ap.add_argument("--nparts", type=int, default=1)
     ap.add_argument("--max-episodes", type=int, default=None)
-    ap.add_argument("--out", default="VLA/l2_data/episodes")
+    ap.add_argument("--variant", default="both", choices=sorted(VARIANTS))
+    ap.add_argument("--out", default=None, help="default VLA/l2_data/<variant>/episodes")
     a = ap.parse_args(argv)
+    a.out = a.out or f"VLA/l2_data/{a.variant}/episodes"
     env = DefenderEnv(a.split)
-    pol = l2_policy(env, **L2_KNOBS)
+    pol = l2_policy(env, **VARIANTS[a.variant])
     idx = dataset_indices(a.split)[a.part::a.nparts]
     if a.max_episodes:
         idx = idx[:a.max_episodes]
     out = Path(a.out) / a.split
     wins, n = 0, 0
     for k, i in enumerate(idx):
-        m = run_episode(env, i, pol, out / f"ep{i:06d}")
+        m = run_episode(env, i, pol, out / f"ep{i:06d}", a.variant)
         wins += m["outcome"] != "win"; n += 1
         if (k + 1) % 50 == 0:
             print(f"{a.split} part {a.part}: {k+1}/{len(idx)} defender win {wins/n:.3f}", flush=True)

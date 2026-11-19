@@ -1,28 +1,31 @@
 """Level-2 defender: the GreedyDefender plus the attacker's own ToM estimator, run in mirror.
 
-The attacker (feint_sim.attacker) carries a Bayesian ToM (feint_sim.tom.ToM) that infers the defender's type and
-simulates the defender's belief; its feints are driven by `def_belief_hat` (what it thinks I believe) and by rollouts
-(`cut_now`: can it still cut to the far goal safely). Everything that estimator consumes is visible to the defender
-too (the attacker's trajectory and the defender's own motion), so the defender can run the same estimator with the
-roles swapped and read off *what the attacker thinks the defender believes*: a second-order quantity. On top of the
-level-1 rule it adds two responses, mirroring the attacker's two triggers:
+Second order, defender side (tom_definitions.md): "the attacker thinks [I guard A] -> it can use that to cut to B ->
+do not commit early / catch it there". The attacker (feint_sim.attacker) carries a Bayesian ToM (feint_sim.tom.ToM)
+that infers my type from my motion and simulates my belief from its own trajectory; it reads me as committed to a
+side when that simulated belief passes commit_threshold (0.4), and its feints key on that read and on rollouts
+(`cut_now`: can it still cut past me). Everything the estimator consumes is visible to me too, so I run the same
+estimator with the roles swapped (MirrorToM) and obtain *what the attacker thinks I guard* as an internal variable.
+The attacker's code is untouched; its judgement is modelled, not read.
 
-  hedge     while the attacker reads me as committed to a side (|b_hat| > commit_threshold) and a cut to the other goal
-            is still open, shade the guard point toward my belief by only (1 - hedge) of the usual amount;
-  patience  do not switch to ENGAGE while that cut is open: hold the (hedged) guard line until the attacker has
-            passed the point where a cut can still beat me;
-  counter   push the guard point toward the *other* goal by `counter` (belief units) while the cut is open: the
-            attacker's rule cuts when it reads me as committed, so the committed side is the bait.
+Decisions computed from that variable every step (all optional knobs; with every knob off this is the GreedyDefender):
 
-The 2nd-order record returned per step feeds the CoC ("Attacker thinks: ..."). The defender does not know the true
-goal, so it never uses lay.G_true / decoy_side; "the other goal" is the one opposite to the side the attacker reads
-me as committed to.
+  hedge     it reads me as committed to a side and a cut to the other goal is open -> shade toward my belief by only
+            (1 - hedge) of the usual amount;
+  patience  in that state do not switch to ENGAGE: hold the guard line until the cut closes;
+  bait      when it is close enough to read me, not yet reading me as committed, and selling side A with its heading,
+            act like a high-gain defender toward A so that it reads me as committed to A (its 0.4 threshold, used
+            against it) -- but only while I can still recover: (my offset / v_max + quarter turn / w_max + my lag)
+            must be shorter than its cut time to B (dist(it, B) / v_att);
+  catch     once it reads me as committed to A and a cut to B is open, its rule will go to B: shift the guard point
+            toward B by `catch` (belief units) and engage as soon as its heading flips toward B.
+
+The per-step record (`last`) is what the CoC's second-order text is built from. The defender never uses lay.G_true /
+decoy_side: "the other goal" is the one opposite to the side it reads me as guarding.
 """
 from __future__ import annotations
 
 import math
-
-import numpy as np
 
 from feint_sim import rules
 from feint_sim.defender import GreedyDefender
@@ -30,9 +33,15 @@ from feint_sim.env import LaggedView
 from feint_sim.kinematics import Body
 from feint_sim.tom import ToM
 
+READ_DIST = 0.5          # the attacker's NEAR switch is sampled in [0.30, 0.50]: beyond 0.5 it is not reading me yet
+SELL_T = 0.15            # |goal evidence| of its heading above this = it is selling that side
+BAIT_LEAN = 0.85         # belief I act on while baiting (a g = 0.8 defender's reaction)
+BAIT_MARGIN_S = 0.2      # recovery must beat its cut by this much (s)
+BAIT_MAX_STEPS = 12      # a bait pulse (lean + catch) lasts at most this long
+
 
 class MirrorToM(ToM):
-    """The attacker's estimator with a rollout toward an arbitrary goal (the attacker's `rollout` only knows G_true)."""
+    """The attacker's estimator plus a rollout toward an arbitrary goal (its own `rollout` only knows G_true)."""
 
     def rollout_to(self, goal, H=None):
         H = self.H if H is None else H
@@ -75,66 +84,8 @@ class MirrorToM(ToM):
                 "safe": (not captured) and (reached or passed)}
 
 
-class L2Defender:
-    """Same constructor as GreedyDefender plus `lay`, `lag` (the attacker's observation lag of me) and the two
-    level-2 knobs. act() takes the defender observation list the attacker sees (x, y, theta per step)."""
-
-    def __init__(self, tau, g, rho, cfg, rng, p_err=None, sigma_cmd=None, depth=None, law=None, *, lay, lag=0,
-                 hedge=0.5, patience=True, counter=0.0):
-        self.base = GreedyDefender(tau, g, rho, cfg, rng, p_err=p_err, sigma_cmd=sigma_cmd, depth=depth, law=law)
-        self.tau, self.g, self.rho, self.depth, self.law = self.base.tau, self.base.g, self.base.rho, self.base.depth, self.base.law
-        self.limits, self.v_max, self.R, self.sigma_cmd, self.rng = self.base.limits, self.base.v_max, self.base.R, self.base.sigma_cmd, rng
-        self.lay = lay
-        self.tom = MirrorToM(lay, cfg)
-        self.lag = int(lag)
-        self.hedge = float(hedge)
-        self.patience = bool(patience)
-        self.counter = float(counter)
-        self.commit_thr = cfg["tom"]["commit_threshold"]
-        self.b = 0.0
-        self.last = None
-
-    def second_order(self, t, att_hist, def_obs):
-        """Run the attacker's estimator on (attacker history, my observed motion) -> what it thinks about me."""
-        view = LaggedView(def_obs, self.lag)
-        view.set_time(t)
-        self.tom.update(att_hist, view, self.lay)
-        s = self.tom.summary()
-        b_hat = s["def_belief_hat"]
-        side = s["def_committed_side"]                  # 'L' / 'R' / 'none' as the attacker would read it
-        other = None if side == "none" else (self.lay.G_L if side == "R" else self.lay.G_R)
-        cut = self.tom.rollout_to(other) if other is not None else None
-        return {"b_hat": b_hat, "att_reads_side": side, "att_tau_hat": s["tau_hat"], "att_type_entropy": s["type_entropy"],
-                "att_expect_err": s["def_expect_err"], "cut_open": bool(cut and cut["safe"]), "obs_lag": self.lag}
-
-    def act(self, t, att_hist, pdx, pdy, lay, def_obs):
-        i = max(t - self.tau, 0)
-        a = att_hist[i]
-        self.b = rules.belief_step(self.b, rules.goal_evidence(a, lay, self.R), self.g)
-        so = self.second_order(t, att_hist, def_obs)
-        committed = so["att_reads_side"] != "none"
-        bait = committed and so["cut_open"]
-        b_eff = self.b
-        if bait:   # it reads me as committed to one side and can still cut to the other: expect the cut
-            sgn = 1.0 if so["att_reads_side"] == "R" else -1.0
-            b_eff = max(-1.0, min(1.0, self.b * (1.0 - self.hedge) - self.counter * sgn))
-        cx, cy, mode = rules.command(pdx, pdy, b_eff, a, lay, self.R, self.v_max, self.depth, self.law, age=t - i)
-        held = False
-        if self.patience and bait and mode == "ENGAGE":
-            # hold the guard line instead: rules.command ENGAGEs purely by range, so recompute the GUARD branch
-            cx, cy = _guard_command(pdx, pdy, b_eff, a, lay, self.R, self.v_max, self.depth, age=t - i)
-            mode, held = "GUARD", True
-        clean = (cx, cy)
-        if self.sigma_cmd > 0:
-            cx += self.rng.normal(0.0, self.sigma_cmd)
-            cy += self.rng.normal(0.0, self.sigma_cmd)
-        self.last = dict(so, b=self.b, b_eff=b_eff, bait=bait, hedged=bait, held_engage=held, mode=mode)
-        return cx, cy, {"def_belief": self.b, "def_mode": mode, "def_cmd": [cx, cy], "err_burst": False,
-                        "clean": clean, "l2": self.last}
-
-
 def _guard_command(pdx, pdy, b, a, lay, R, v_max, depth, age):
-    """The GUARD branch of rules.command (same math as rules.target with mode forced to GUARD)."""
+    """The GUARD branch of rules.command, usable at any range."""
     ax, ay = rules.extrapolate(a, age, R)
     PLx, PLy, PRx, PRy = rules.guard_points(ax, ay, lay, depth)
     w = 0.5 * (b + 1.0)
@@ -144,16 +95,137 @@ def _guard_command(pdx, pdy, b, a, lay, R, v_max, depth, age):
     return gx * sc / v_max, gy * sc / v_max
 
 
-def l2_policy(env, hedge=0.5, patience=True, lag=None, counter=0.0):
+def _guard_point(b, a, lay, R, depth, age):
+    ax, ay = rules.extrapolate(a, age, R)
+    PLx, PLy, PRx, PRy = rules.guard_points(ax, ay, lay, depth)
+    w = 0.5 * (b + 1.0)
+    return PLx + (PRx - PLx) * w, PLy + (PRy - PLy) * w
+
+
+class L2Defender:
+    def __init__(self, tau, g, rho, cfg, rng, p_err=None, sigma_cmd=None, depth=None, law=None, *, lay, lag=0,
+                 hedge=0.5, patience=True, bait=False, catch=0.0, read_dist=READ_DIST):
+        self.base = GreedyDefender(tau, g, rho, cfg, rng, p_err=p_err, sigma_cmd=sigma_cmd, depth=depth, law=law)
+        self.tau, self.g, self.rho, self.depth, self.law = self.base.tau, self.base.g, self.base.rho, self.base.depth, self.base.law
+        self.limits, self.v_max, self.R, self.sigma_cmd, self.rng = self.base.limits, self.base.v_max, self.base.R, self.base.sigma_cmd, rng
+        self.w_max = self.limits["w_max"]
+        self.v_att = float(cfg["attacker"]["v_max"])
+        self.dt = float(cfg["sim"]["dt"])
+        self.lay = lay
+        self.tom = MirrorToM(lay, cfg)
+        self.lag = int(lag)
+        self.hedge, self.patience, self.bait_on, self.catch = float(hedge), bool(patience), bool(bait), float(catch)
+        self.read_dist = float(read_dist)
+        self.commit_thr = cfg["tom"]["commit_threshold"]
+        self.b = 0.0
+        self.bait_side = None          # 'L' / 'R' while a bait is running
+        self.bait_bitten = False
+        self.bait_steps = 0
+        self.last = None
+
+    # ------------------------------------------------------------------ second order
+    def second_order(self, t, att_hist, def_obs):
+        view = LaggedView(def_obs, self.lag)
+        view.set_time(t)
+        self.tom.update(att_hist, view, self.lay)
+        s = self.tom.summary()
+        side = s["def_committed_side"]                  # what it thinks I guard: 'L' / 'R' / 'none'
+        other = None if side == "none" else (self.lay.G_L if side == "R" else self.lay.G_R)
+        cut = self.tom.rollout_to(other) if other is not None else None
+        return {"b_hat": s["def_belief_hat"], "att_reads_side": side, "cut_open": bool(cut and cut["safe"]),
+                "att_tau_hat": s["tau_hat"], "att_type_entropy": s["type_entropy"], "obs_lag": self.lag}
+
+    def recoverable(self, side, a, pdx, pdy, age):
+        """Can I still cover the other goal if I lean to `side` now? offset / v_max + quarter turn / w_max + my lag
+        against its straight run to the other goal."""
+        sgn = 1.0 if side == "R" else -1.0
+        bx, by = _guard_point(sgn * BAIT_LEAN, a, self.lay, self.R, self.depth, age)
+        ox, oy = _guard_point(-sgn * 0.5, a, self.lay, self.R, self.depth, age)       # where I would need to be for B
+        t_rec = math.hypot(bx - ox, by - oy) / self.v_max + (0.5 * math.pi) / self.w_max + self.tau * self.dt
+        other = self.lay.G_L if side == "R" else self.lay.G_R
+        ax, ay = rules.extrapolate(a, age, self.R)
+        t_cut = math.hypot(other[0] - ax, other[1] - ay) / self.v_att
+        return t_rec + BAIT_MARGIN_S < t_cut, t_rec, t_cut
+
+    # ------------------------------------------------------------------ act
+    def act(self, t, att_hist, pdx, pdy, lay, def_obs):
+        i = max(t - self.tau, 0)
+        a = att_hist[i]
+        age = t - i
+        self.b = rules.belief_step(self.b, rules.goal_evidence(a, lay, self.R), self.g)
+        so = self.second_order(t, att_hist, def_obs)
+        reads = so["att_reads_side"]
+        ax, ay = rules.extrapolate(a, age, self.R)
+        dist = math.hypot(ax - pdx, ay - pdy)
+        e = rules.goal_evidence(a, lay, self.R)
+        sell = "R" if e > SELL_T else ("L" if e < -SELL_T else None)
+        committed = reads != "none"
+        bait_state, b_eff, tag = "off", self.b, ""
+
+        # ---- bait: a short pulse. While it is close, selling side A, not yet reading me as committed and my own read is
+        # still open, lean hard toward A like a quick defender; the moment it reads me as committed to A, snap back
+        # (catch: toward B by `catch`, or centre) and stay there until its heading flips toward B or the pulse expires.
+        if self.bait_on:
+            if self.bait_side is None and not committed and sell is not None and dist <= self.read_dist \
+                    and abs(self.b) < self.commit_thr and self.recoverable(sell, a, pdx, pdy, age)[0]:
+                self.bait_side, self.bait_bitten, self.bait_steps = sell, False, 0
+            if self.bait_side is not None:
+                sgn = 1.0 if self.bait_side == "R" else -1.0
+                self.bait_steps += 1
+                flipped = sell is not None and sell != self.bait_side
+                if reads == self.bait_side:
+                    self.bait_bitten = True
+                if self.bait_bitten:
+                    bait_state = "catch"
+                    b_eff = max(-1.0, min(1.0, -sgn * self.catch))
+                    if flipped or self.bait_steps > BAIT_MAX_STEPS or dist <= self.R.r_engage:
+                        self.bait_side = None                                   # over: back to the real read
+                        b_eff = self.b
+                        bait_state = "off"
+                elif not self.recoverable(self.bait_side, a, pdx, pdy, age)[0] or dist <= self.R.r_engage \
+                        or self.bait_steps > BAIT_MAX_STEPS:
+                    self.bait_side, bait_state = None, "off"                   # not taken in time: stop
+                else:
+                    bait_state = "on"
+                    b_eff = sgn * BAIT_LEAN
+        # ---- passive anti-feint (hedge / patience) when it already reads me as committed
+        bait_passive = committed and so["cut_open"] and bait_state == "off"
+        if bait_passive and self.hedge > 0:
+            b_eff = self.b * (1.0 - self.hedge)
+        cx, cy, mode = rules.command(pdx, pdy, b_eff, a, lay, self.R, self.v_max, self.depth, self.law, age=age)
+        held = False
+        if mode == "ENGAGE" and ((self.patience and bait_passive) or bait_state == "on"):
+            cx, cy = _guard_command(pdx, pdy, b_eff, a, lay, self.R, self.v_max, self.depth, age)
+            mode, held = "GUARD", True
+        if mode == "GUARD":
+            tag = "bait" if bait_state == "on" else "catch" if bait_state == "catch" else "holding" if held else "hedged" if bait_passive else ""
+        clean = (cx, cy)
+        if self.sigma_cmd > 0:
+            cx += self.rng.normal(0.0, self.sigma_cmd)
+            cy += self.rng.normal(0.0, self.sigma_cmd)
+        self.last = dict(so, b=self.b, b_eff=b_eff, bait=bait_passive, bait_state=bait_state, bait_side=self.bait_side,
+                         held_engage=held, mode=mode, tag=tag, sell=sell, dist=dist)
+        return cx, cy, {"def_belief": self.b, "def_mode": mode, "def_cmd": [cx, cy], "err_burst": False,
+                        "clean": clean, "l2": self.last}
+
+
+VARIANTS = {
+    "passive": dict(hedge=0.5, patience=True, bait=False, catch=0.0),
+    "bait": dict(hedge=0.0, patience=False, bait=True, catch=0.5),
+    "both": dict(hedge=0.5, patience=True, bait=True, catch=0.5),
+}
+
+
+def l2_policy(env, lag=None, **knobs):
     """DefenderEnv policy: an L2Defender of the episode's defender type. `lag` None = the attacker's true lag of me
-    (the episode's lag bucket); pass 0 to assume no lag. Re-created on every reset (checks env.t == 0)."""
-    state = {"d": None, "index": None}
+    (the episode's lag bucket); pass 0 to assume no lag. Re-created on every reset (env.t == 0)."""
+    state = {"d": None}
 
     def act(obs):
         if obs["t"] == 0 or state["d"] is None:
             tau, g, rho, depth, law = env.setup["defender_type"]
             state["d"] = L2Defender(tau, g, rho, env.cfg, env.defender.rng, p_err=env.setup["p_err"], depth=depth, law=law,
-                                    lay=env.lay, lag=env.view.lag if lag is None else lag, hedge=hedge, patience=patience, counter=counter)
+                                    lay=env.lay, lag=env.view.lag if lag is None else lag, **knobs)
         cx, cy, info = state["d"].act(env.t, env.hist, env.d[0], env.d[1], env.lay, env.def_obs)
         act.last_info = info
         return (cx, cy)
