@@ -28,9 +28,9 @@ log "episodes: train $(ls $EPIS/train | wc -l), val $(ls $EPIS/val | wc -l)"
 if [ ! -f $VAL/index_p0.json ]; then
   log "building caches"
   for p in $(seq 0 $((NPARTS-1))); do
-    OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 CUDA_VISIBLE_DEVICES="" $PY -m feint_def.cr2_data_l2 --split train --part $p --nparts $NPARTS --out $DATA > $L/cache_train_p$p.log 2>&1 &
+    OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 CUDA_VISIBLE_DEVICES="" $PY -m feint_def.cr2_data_l2 --split train --part $p --nparts $NPARTS --episodes $EPIS --out $DATA > $L/cache_train_p$p.log 2>&1 &
   done
-  OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 CUDA_VISIBLE_DEVICES="" $PY -m feint_def.cr2_data_l2 --split val --out $VAL > $L/cache_val.log 2>&1 &
+  OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 CUDA_VISIBLE_DEVICES="" $PY -m feint_def.cr2_data_l2 --split val --episodes $EPIS --out $VAL > $L/cache_val.log 2>&1 &
   wait
 fi
 log "caches: $(ls $DATA/shard_*.pt | wc -l) train shards, $(ls $VAL/shard_*.pt | wc -l) val shards"
