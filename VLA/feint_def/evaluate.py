@@ -15,9 +15,13 @@ from feint_pi05.paths import DATASET_ROOT
 from .env import DefenderEnv, scripted_policy
 
 
-def make_policy(kind, checkpoint, n_action_steps, env, temperature=0.6):
+def make_policy(kind, checkpoint, n_action_steps, env, temperature=0.6, l2=None):
     if kind == "scripted":
         return scripted_policy(env), None
+    if kind == "l2":
+        from .l2_defender import l2_policy
+        l2 = l2 or {}
+        return l2_policy(env, hedge=l2.get("hedge", 0.5), patience=l2.get("patience", True), lag=l2.get("lag"), counter=l2.get("counter", 0.0)), None
     if kind == "cr2":
         from feint_cr2.policy import load_policy
         p = load_policy(checkpoint, n_action_steps=n_action_steps, temperature=temperature)
@@ -33,11 +37,11 @@ def dataset_indices(split, dataset_root=DATASET_ROOT):
 
 
 def run(kind, checkpoint=None, split="test_id", start=0, n=562, n_action_steps=2, label=None, temperature=0.6,
-        indices=None, defender_tau=None, defender_sigma_cmd=None):
+        indices=None, defender_tau=None, defender_sigma_cmd=None, l2=None):
     """defender_tau / defender_sigma_cmd override the scripted GreedyDefender's observation lag and command noise
     (fair-comparison controls: the VLA defender sees the current frame and was trained on clean commands)."""
     env = DefenderEnv(split)
-    act, reset = make_policy(kind, checkpoint, n_action_steps, env, temperature)
+    act, reset = make_policy(kind, checkpoint, n_action_steps, env, temperature, l2=l2)
     rows = []
     for i in (indices if indices is not None else range(start, start + n)):
         obs = env.reset(i)
@@ -88,7 +92,11 @@ def check_against_dataset(rows, split, dataset_root=DATASET_ROOT):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--policy", choices=("scripted", "cr2"), required=True)
+    ap.add_argument("--policy", choices=("scripted", "cr2", "l2"), required=True)
+    ap.add_argument("--l2-hedge", type=float, default=0.5)
+    ap.add_argument("--l2-no-patience", action="store_true")
+    ap.add_argument("--l2-counter", type=float, default=0.0)
+    ap.add_argument("--l2-lag", type=int, default=None, help="attacker's lag of me assumed by the mirror ToM (default: the episode's true lag)")
     ap.add_argument("--checkpoint", default=None)
     ap.add_argument("--split", default="test_id")
     ap.add_argument("--start", type=int, default=0)
@@ -104,7 +112,8 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     idx = dataset_indices(a.split)[a.start:a.start + a.n] if a.dataset_indices else None
-    rows = run(a.policy, a.checkpoint, a.split, a.start, a.n, a.n_action_steps, a.label, a.temperature, indices=idx, defender_tau=a.defender_tau, defender_sigma_cmd=a.defender_sigma_cmd)
+    rows = run(a.policy, a.checkpoint, a.split, a.start, a.n, a.n_action_steps, a.label, a.temperature, indices=idx, defender_tau=a.defender_tau, defender_sigma_cmd=a.defender_sigma_cmd,
+               l2={"hedge": a.l2_hedge, "patience": not a.l2_no_patience, "lag": a.l2_lag, "counter": a.l2_counter})
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     with open(a.out, "w") as f:
         for r in rows:
