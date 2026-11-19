@@ -31,7 +31,7 @@ def coc_for_l2(meta, rows, i, R):
 
 def encode_example_l2(processor, ep_dir, meta, rows, i, R):
     r = rows[i]
-    image_path = Path(ep_dir) / r["image"]
+    image_path = (Path(ep_dir) / r["image"]).resolve()   # absolute: CachedDataset joins it to DATASET_ROOT
     image = Image.open(image_path).convert("RGB")
     chunk = chunk_at(rows, i)
     coc = coc_for_l2(meta, rows, i, R)
