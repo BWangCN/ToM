@@ -92,6 +92,24 @@ Language metrics of the stage-1 VLM (`metrics_val.json`, 1,000 val steps, greedy
 |---|---|---|---|---|---|
 | 0.803 | 0.724 | 0.749 | 0.682 | 0.902 | 1.30 steps |
 
+Stage 2 on the same val steps: 0.803 / 0.715 / 0.747 / 0.680 / 0.899 / 1.30 (`outputs/belief/metrics_val_stage2.json`), i.e. unchanged.
+**Closed loop** (`feint_belief/`, 2026-11-19; test_id 560 episodes, T=0.6, query steps, ground truth = the live GreedyDefender's belief,
+`deceived` := |b|>0.4 and the wrong goal; full tables with n in `outputs/belief/summary.md`):
+
+| line | CR2 attacker | majority baseline | expert's own ToM | note |
+|---|---|---|---|---|
+| committed side vs oracle sign | 0.613 | 0.506 | 0.810 | open loop 0.680 → closed loop 0.613 |
+| deceived (oracle committed steps, 45% of steps) | 0.832 | 0.696 | 0.933 | 2-class over all steps 0.876 vs 0.862 = no information |
+| mode GUARD/ENGAGE | 0.963 | 0.579 | 0.967 | |
+| lag = true tau | 0.191 | 0.272 | 0.661 | no information; test_ood (tau 6/7) 0.000 |
+| defender CR2 `leaning` = true goal (side named) | 0.665 | 0.504 | 0.660 (GreedyDefender) | reproduces the rule, fooled by JAB at the same rate (0.350 vs 0.354) |
+
+Worst where it matters: deceived accuracy during the attacker's own JAB / MISDIRECT / WITHHOLD decisions 0.646 / 0.415 / 0.492, tau=1 0.742.
+Episode-level deceived accuracy (committed steps) is higher in won episodes (0.893 vs 0.744, r=+0.27; win rate 0.02 / 0.26 / 0.45 across
+accuracy bins <0.5 / 0.5-0.8 / >=0.8), but not at CUT decisions (r=-0.03), and the expert shows the same confound (r=+0.10): episodes in which
+the defender really was deceived are easier to win. Reasoning-action consistency: P(CUT within 4 steps | wrote deceived) 0.453 vs 0.247 otherwise;
+P(CUT | wrote cut safe) 0.215. Near-greedy decoding is +0.02-0.03 on every line at the same win rate (0.321).
+
 Training: stage 1 4,725 steps (3 epochs, lr 2e-5, bs 32, 66 min, final val loss 0.711, action-token acc 0.477);
 stage 2 2,364 steps (3 epochs, lr 1e-4, bs 64, 23 min, final val flow loss 0.285). The 12-epoch stage 2 rerun
 (`--epochs 12 --save-steps 1000`, 18,900 steps at bs 32, 134 min) reaches val flow loss 0.258 (min 0.250 at 14k) and plateaus
@@ -207,3 +225,34 @@ Not done yet: `test_ood` (low value for the defender: only the scripted side's p
 in the duel, a π0.5 defender (deliberately skipped: π0.5 is kept as the attacker baseline only), and the lagged-frame
 control for the defender student (train the VLA on frames delayed by tau).
 
+
+### Level-2 defender (2026-11-20)
+
+The dataset defender above is first-order only (it tracks the attacker's goal). `feint_def.l2_defender` adds the
+second-order read the attacker already has: `L2Defender` wraps `GreedyDefender` and runs the attacker's own ToM
+estimator (`feint_sim.tom.ToM`, mirrored, read from the lagged view) to compute *what the attacker thinks the defender
+believes* (`def_belief_hat`, mean |Δ| 0.006 vs the attacker's log, committed-side agreement 99.4%). The rule then acts
+on that variable, never on the attacker's true goal: when it is read as committed to a side while the other cut is
+still open it hedges (lean × 0.5) and holds GUARD instead of ENGAGE (`passive` variant; active `bait`/`both` variants
+were worse at every read distance and catch gain, see `VLA/outputs/l2def/`). The CoC gains a second-order clause on the
+Attacker line: `..., thinks I guard left, bait off|on|catch` (`feint_def.coc_l2`). Re-simulated episodes
+(`feint_def.generate_l2`, 3800 train / 360 val), caches (`feint_def.cr2_data_l2`) and the two-stage CR2 training are
+driven by `VLA/feint_def/run_cr2_l2.sh` (VARIANT=passive).
+
+Defender win rate on the 560 released test_id setups vs the scripted expert attacker:
+
+| defender | win | by tau 1/2/4/5 | law bearing/pure | attacker wins on feint episodes (442) |
+|---|---|---|---|---|
+| scripted GreedyDefender (L1 teacher, as logged) | 0.689 | .785/.742/.610/.622 | .779/.600 | 0.346 |
+| L2 rule, passive (teacher for the row below) | 0.721 | .785/.781/.676/.643 | – | 0.278 |
+| CR2 defender student, L1 data (`cr2def`) | **0.804** | .846/.795/.779/.797 | .796/.811 | 0.220 |
+| CR2 defender student, L2 data (`cr2l2def_passive`) | 0.777 | .769/.788/.772/.776 | .782/.771 | 0.253 |
+
+The L2 student beats its own teacher by the same margin the L1 student did (0.721 → 0.777; paired vs the scripted L1
+teacher 111/62, McNemar 13.9), but it does not beat the L1 student (paired 60/75, McNemar 1.7, not significant).
+Against the CR2 attacker in the duel it is also slightly worse (attacker win 0.248 vs 0.234 against `cr2def`;
+`VLA/outputs/duel/cr2_vs_cr2l2def_passive.jsonl`). Reading: the second-order rule's gain (hedge / hold) is a correction
+for the lagged scripted defender; the student has no lag, so the correction buys nothing and the hedged labels cost it
+a little aggressiveness on the episodes where the attacker is read as committed. Not measured yet: the trained model's
+accuracy on the `thinks I guard` clause vs the mirror oracle, and an L1-rule vs L2-rule cross-play against the CR2
+attacker.
