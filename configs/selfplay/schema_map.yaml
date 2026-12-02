@@ -1,0 +1,141 @@
+# Schema map (brief section 5, task 3): every field of the two models' output, with one role each.
+#   belief    a statement about the opponent that a rule can check after the game  -> hindsight label, belief loss
+#   decision  the model's own declared choice                                       -> choice span, agreement check
+#   action    the 16 action tokens                                                  -> choice span
+#   other     everything else                                                       -> KL term only (decision D5)
+# The parser is selfplay/grammar.py; field names are its regex groups. Fields are listed in the order they are written.
+# The hindsight rules are DRAFTS: phase 2 implements and validates them (section 7). Every rule reads simulator
+# logs only (positions, velocities, commands, goals, outcome, and a scripted opponent's own parameters and
+# internal variables); none reads a model's text.
+
+frame: "<|cot_start|>{Decision line}\n{opponent line}\nBecause: {text}<|cot_end|><|traj_future_start|>{16 x <iN>}<|traj_future_end|>"
+
+thresholds:                  # proposed in phase 0; each one is an existing constant of the simulator or the SFT text
+  predict_horizon_s: 1.2     # tom.horizon = 12 simulator steps of 0.1 s: the scripted attacker's own look-ahead
+  commit_threshold: 0.4      # tom.commit_threshold: |belief| above which the defender counts as committed
+  lean_threshold: 0.15       # feint_def.coc.SIDE_T: |belief| below which the defender's text says "undecided"
+  r_engage: 0.30             # defender.r_engage: distance (arena units) at which the defender rule engages
+  lateral_speed_frac: 0.3    # policy.commit_lat_vel_frac: lateral speed (fraction of v_max) that counts as moving to a side
+
+attacker:
+  line_order: [Decision, Defender, Because, action]
+  fields:
+    mode:
+      line: Decision
+      role: decision
+      values: [HONEST, WITHHOLD, MISDIRECT, JAB, CUT, HESITATE]
+    side:
+      line: Decision
+      role: decision
+      values: [left, right, decoy, null]     # JAB: jab direction; CUT: side it passes the defender; MISDIRECT: goal it fakes toward
+    committed:
+      line: Defender
+      role: belief
+      meaning: which goal side the defender has committed to guarding
+      values: [left, right, none]
+      label_rule: >
+        Scripted defender: the sign of its own belief variable b at that step, "none" while |b| < commit_threshold
+        (the simulator logs b). Neural defender: the side the defender moves toward in the next predict_horizon_s
+        (mean lateral velocity above lateral_speed_frac of its v_max, else "none"); None if the game ends before
+        the horizon does.
+    deceived:
+      line: Defender
+      role: belief
+      meaning: the defender has committed to the decoy side
+      values: [deceived, not deceived]
+      label_rule: >
+        "deceived" iff the `committed` label is the decoy side (the simulator knows the true goal);
+        None whenever the `committed` label is None.
+    lag:
+      line: Defender
+      role: belief
+      meaning: the defender's reaction lag in simulator steps
+      values: integer 0..9
+      label_rule: >
+        Scripted defender: its tau parameter. Neural defender: None (it sees the current frame and has no lag
+        parameter; an estimate from the trajectories would be a new estimator, not a fact of the log).
+    def_mode:
+      line: Defender
+      role: belief
+      meaning: whether the defender is holding its guard line or chasing
+      values: [GUARD, ENGAGE]
+      label_rule: >
+        Scripted defender: the mode its rule returned at that step (logged). Neural defender: ENGAGE iff the
+        defender is within r_engage of the attacker and closing the distance over the next 2 simulator steps,
+        else GUARD.
+    cut:
+      line: Defender
+      role: other              # open: see the phase-0 report (no rule from the log alone; needs a counterfactual rollout)
+      meaning: a sprint to the true goal started now would get past the defender
+      values: [safe, unsafe]
+      candidate_rule: >
+        Counterfactual: restart the simulator from this step with the attacker sprinting at the true goal against
+        the same opponent; "safe" iff it wins. Exact against a scripted defender, costs model calls against a
+        neural one. Without the rollout the log only holds evidence at steps where the attacker did cut.
+    because:
+      line: Because
+      role: other
+  action:
+    role: action
+    tokens: 16                 # 8 simulator steps x (cx, cy); bin k of 256 -> k / 255 * 2 - 1, fraction of v_max
+
+defender:                      # level-2 defender (cr2l2def_passive)
+  line_order: [Decision, Attacker, Because, action]
+  fields:
+    mode:
+      line: Decision
+      role: decision
+      values: [GUARD, ENGAGE]
+    side:
+      line: Decision
+      role: decision
+      values: [left, right, undecided, null]   # written after GUARD only; in the SFT data always equal to `lean`
+    tag:
+      line: Decision
+      role: decision
+      values: [hedged, holding, null]          # passive variant; bait and catch never occur in its SFT data
+    lean:
+      line: Attacker
+      role: belief
+      meaning: which goal the attacker is going for, as far as the defender can tell (its guess of the true goal)
+      values: [left, right, undecided]
+      label_rule: >
+        The true goal side (left or right) from the simulator, at every step. "undecided" is never a label.
+        Open: in the SFT data this field is the rule's running belief from the attacker's heading and position, so
+        during a feint the SFT annotation is the decoy side; see the phase-0 report for the measured agreement and
+        the options.
+    conf:
+      line: Attacker
+      role: other              # continuous |belief|, two decimals: not a closed value set
+    range:
+      line: Attacker
+      role: other              # far / close: distance to the attacker against the engage radius; visible in the image
+    dist:
+      line: Attacker
+      role: other              # continuous
+    lag:
+      line: Attacker
+      role: other              # the scripted teacher's own observation lag; the VLA sees the current frame
+    thinks_i_guard:
+      line: Attacker
+      role: other              # brief section 15; candidates are in the phase-0 report
+      meaning: which side the attacker reads the defender as committed to (second order)
+      values: [left, right, none]
+      candidate_rules:
+        scripted_attacker_only: >
+          Against a scripted attacker, its own estimator's committed-side read at that step (a logged internal
+          variable). None against a neural attacker.
+        mirror_estimator: >
+          Run the scripted attacker's estimator on the finished game's trajectories with the roles swapped
+          (feint_def.l2_defender.MirrorToM). It reads only the log and is how the SFT annotation was made, but
+          against a neural attacker it labels what a scripted attacker would have thought.
+    bait:
+      line: Attacker
+      role: other              # the defender's own state; constant "off" in the passive variant's SFT data
+      values: [on, off, catch]
+    because:
+      line: Because
+      role: other
+  action:
+    role: action
+    tokens: 16

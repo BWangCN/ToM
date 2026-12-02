@@ -1,0 +1,75 @@
+# Self-play RL: every setting of the brief (docs/selfplay_rl_brief.md, sections 0 and 11).
+# Relative paths are resolved against the repository root. Values marked "phase 0" were measured by the audit
+# (reports/2026-12-02-*-selfplay-phase-0.md); the others are the brief's starting values.
+
+paths:
+  attacker_sft_ckpt: VLA/outputs/cr2_stage1_credited/final
+  defender_sft_ckpt: VLA/outputs/cr2l2def_passive_stage1/final
+  attacker_expert_ckpt: VLA/outputs/cr2_stage2_credited/final        # evaluation only (brief section 15)
+  defender_expert_ckpt: VLA/outputs/cr2l2def_passive_stage2/final    # evaluation only (brief section 15)
+  sft_data_attacker: VLA/cr2_data/train_credited
+  sft_val_attacker: VLA/cr2_data/val_all
+  sft_data_defender: VLA/cr2_data/l2def_passive_train
+  sft_val_defender: VLA/cr2_data/l2def_passive_val
+  l2_episodes: VLA/l2_data/passive/episodes
+  output_root: /srv/shared/mkim229/ToM/selfplay
+  schema_map: configs/selfplay/schema_map.yaml
+
+machine:
+  python_env: cosmos
+  gpus: [0, 1, 2]              # shared GPUs: a job takes whichever has the free memory (brief section 15)
+  gpu_margin: 0.2              # start only if free memory >= peak * (1 + margin)
+  logger: tensorboard
+
+model:
+  attn: flash_attention_2
+  n_action_tokens: 16          # 8 steps x 2 dims, 256 bins (feint_cr2.action_space)
+  n_action_steps: 2            # simulator steps executed per decision step (the cadence of the SFT evaluations)
+  max_new_tokens:              # phase 0: 99th percentile of the SFT output length (81 / 99 tokens) + 16
+    attacker: 97
+    defender: 115
+
+rollout:
+  rollout_temperature: 1.0
+  opponent_temperature: 1.0
+  top_k: 0                     # off (fixed by design)
+  top_p: 1.0                   # off (fixed by design)
+  repetition_penalty: 1.0      # off (fixed by design)
+  batch_size: 64               # phase 0 proposal: one pilot iteration (S x G = 64 games) in one batch; 512 fits in 20 GiB
+
+labels:
+  predict_horizon_s: 1.2       # phase 0 proposal (schema map: the scripted attacker's own 12-step look-ahead)
+
+selfplay:
+  credit_mode: split           # split | shared
+  G: 8
+  S: 8
+  n_iters: 20
+  n_rounds: 2
+  first_learner: null          # phase 1
+  pool_scripted_frac: 0.2
+  pool_latest_prob: 0.625
+  pool_max_versions: 4
+  sanity_iters: 20
+  kl_stop: 0.3                 # nats per token
+
+train:
+  minibatch_size: 16           # phase 0 proposal: 62 GiB peak; 8 (51 GiB) with accumulation when less is free
+  clip_eps: 0.2
+  belief_weight: 1.0
+  kl_weight: 0.05
+  sft_weight: 0.5
+  sft_minibatch_frac: 0.25
+  w_acc: 0.5
+  w_agr: 0.5
+  lr: 1.0e-6
+  warmup_iters: 2
+  grad_clip: 1.0
+
+eval:
+  eval_dev: 200
+  eval_test: 500
+
+seeds:
+  eval_max: 100000             # evaluation seeds are below this
+  train_min: 1000000           # training seeds start here
