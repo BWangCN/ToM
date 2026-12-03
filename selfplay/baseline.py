@@ -46,6 +46,7 @@ def main(argv=None):
     ap.add_argument("--path", choices=("token", "expert", "scripted"), required=True)
     ap.add_argument("--temperature", type=float, default=None, help="token path; default rollout.rollout_temperature")
     ap.add_argument("--mask", action="store_true", help="token path: rollout.mask_action_block")
+    ap.add_argument("--no-mask", action="store_true", help="token path: no action-block mask, whatever the config says")
     ap.add_argument("--set", default="eval_test")
     ap.add_argument("--n", type=int, default=None, help="first n scenarios only (smoke runs)")
     ap.add_argument("--matchups", nargs="*", default=None)
@@ -58,7 +59,7 @@ def main(argv=None):
     cfg = C.load(a.config)
     paths = C.check_paths(cfg)
     T = a.temperature if a.temperature is not None else cfg["rollout"]["rollout_temperature"]
-    mask = a.mask or cfg["rollout"]["mask_action_block"]
+    mask = (a.mask or cfg["rollout"]["mask_action_block"]) and not a.no_mask
     label = {"token": f"token-T{T:g}" + ("-mask" if mask else ""), "expert": "expert", "scripted": "scripted"}[a.path]
     name = f"phase1-baseline-{label}-{a.set}{a.tag}"
     run = Path(a.resume) if a.resume and Path(a.resume).exists() else C.start_run(name, cfg, a.seed, run=a.resume)

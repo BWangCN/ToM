@@ -48,6 +48,9 @@ expert:                        # the SFT + expert path, evaluation only: the set
 
 labels:
   predict_horizon_s: 1.2       # phase 0 proposal (schema map: the scripted attacker's own 12-step look-ahead)
+  lean_belief_lag: 0           # section 15: the scripted belief behind the "leaning" label, recomputed for every game
+  lean_belief_gain: 0.25
+  use_motion_rules: false      # attacker fields against a model defender; off until the rules are validated (phase 2)
 
 selfplay:
   credit_mode: split           # split | shared

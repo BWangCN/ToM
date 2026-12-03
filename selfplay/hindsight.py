@@ -40,6 +40,7 @@ def thresholds(cfg):
     th["predict_horizon_s"] = cfg["labels"]["predict_horizon_s"]
     th["lean_belief_lag"] = cfg["labels"].get("lean_belief_lag", 0)
     th["lean_belief_gain"] = cfg["labels"].get("lean_belief_gain", 0.25)
+    th["use_motion_rules"] = bool(cfg["labels"].get("use_motion_rules", False))
     return th
 
 
@@ -79,8 +80,12 @@ def label_defender(trace, steps, th, R):
 
 
 def label_attacker(trace, steps, th, R, dt, force_motion=False):
-    """force_motion=True applies the model-defender rules even though the defender is scripted (rule validation)."""
+    """force_motion=True applies the model-defender rules even though the defender is scripted (rule validation).
+    Against a model defender the motion rules are used only if labels.use_motion_rules is set; they did not reach
+    90 % against scripted truth in phase 2, so by default those steps carry no label."""
     sc = None if force_motion else trace.get("scripted")
+    if sc is None and not force_motion and not th.get("use_motion_rules", False):
+        return [{"committed": None, "deceived": None, "lag": None, "def_mode": None} for _ in steps]
     decoy = SIDE["R" if trace["true_goal"] == "L" else "L"]
     H = int(round(th["predict_horizon_s"] / dt))
     out = []
