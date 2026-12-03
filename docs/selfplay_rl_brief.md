@@ -476,3 +476,35 @@ Leave the expert checkpoints untouched. Continuous control on the robot later me
 **Defender checkpoint.** `cr2l2def_passive` is fine if it also writes a guess of the true goal. That is the line the belief loss can use, because its label is the true goal from the simulator. "Thinks I guard <side>" is about what the attacker believes, and section 7 does not allow a label that reads a model's text. In the schema map, mark it `other` unless Phase 0 finds a rule from the simulator log alone, and list the options in the report. If L2 writes no true-goal guess, stop and tell Beichen. Note in the report which defender checkpoint the 0.777 came from.
 
 **GPUs.** Sharing is fine. This overrides the GPU rule in section 3; log it under Deviations in every report. Start a job only when free memory covers the peak from the Phase 0 memory dry-run plus about 20 %. Checkpoint after every iteration so a run can resume if a neighbour job pushes it out of memory. Mark timings as measured on shared GPUs.
+
+### Amendments (Beichen, 2026-12-03, after the Phase 1 report)
+
+Beichen's reply to the Phase 0 and Phase 1 reports. It overrides sections 1 to 14 and the earlier part of this section where they differ.
+
+**1. Defender token gap: diagnose, then stop and report.** No Phase 2 and no training yet. The question: is the defender's token output less accurate than the expert on the same inputs, or do the two match offline and differ only in closed loop? The diagnosis covers:
+
+- token chunk against expert chunk on the same observation and the same reasoning text;
+- offline on the SFT validation data, how far each path's action is from the SFT target, by position in the chunk, for both roles. The first two commands (four tokens) are reported separately, since only those are executed;
+- all steps, not only feints, split by the defender's Decision (GUARD / ENGAGE) and by attacker kind. At temperature 0 every attacker kind wins 1.6 to 1.9 times as often against the token-path defender as against the expert-path one, the honest kinds included (0.042 to 0.076 and 0.038 to 0.062), so the numbers do not yet say the gap is about feints.
+
+One lead: in the Phase 0 examples the attacker's chunk is one pair repeated eight times, and the defender's is sixteen different values.
+
+**2. Output order (new, outside the original brief; not started yet).** Each model writes its opponent line ("Defender: ..." for the attacker, "Attacker: ..." for the defender) before its Decision line. New order: opponent line, Decision, Because, action tokens. Same fields, values and annotations. Reason: the brief and the paper assume the guess is written before the decision; with Decision first the guess can never change the decision, so the Phase 5 intervention test cannot move it and D3 is not possible. This means new SFT target files, stage 1 and stage 2 rerun for both roles under new checkpoint names, then the Phase 0 format checks and the Phase 1 matrix again. The existing data and checkpoints stay as they are. It waits for the diagnosis, which decides how the action tokens are trained in the same rerun.
+
+**3. Settings, from the rerun of the matrix onward.**
+
+- Seeds: confirmed. Evaluation 10,000–99,999, training from 10,000,000.
+- Held-out split: accepted at 4 to 1.
+- `ROLLOUT_TEMPERATURE` and `OPPONENT_TEMPERATURE`: 0.7, with the action-block mask of the Phase 1 report. The malformed gate is read at that setting. The trainer applies the same mask when it recomputes log-probabilities and the KL. Log the probability mass the mask removes at each step.
+- Also play 64 `eval_dev` scenarios × 8 games, SFT against SFT, at 0.5 without the mask and at 0.7 with it, and report the share of groups whose 8 games do not all end the same way. If 0.7 is not clearly higher, go back to 0.5 without the mask.
+- Defender body speed (rho): stays part of the scenario. Rebuild `eval_dev` and `eval_test` balanced over rho as well as the goal side, and report win rates per rho.
+
+**4. Labels, for Phase 2 and 3.**
+
+- "leaning": a draft that Beichen confirms before Phase 2. Where the scripted belief recomputed from the attacker's logged trajectory (option 3 of the Phase 0 report) returns undecided, the label is undecided. Everywhere else it is the true goal. Once the guess comes before the Decision, the Decision reads it, and forcing left or right on steps with no directional evidence would push the defender to commit early. Report, on the SFT data, how often this rule gives each value and how often it matches the SFT annotation.
+- "thinks I guard" and "cut": both stay `other` for the pilot.
+- "lag": trained only in games against scripted defenders. "committed": labelled from the defender's motion over the next 1.2 s; validate that rule against scripted defenders in Phase 2 before it is used against neural ones.
+- SFT replay: the tokens of every hindsight-labelled belief field are left out of the SFT replay loss, and out of the SFT validation loss the gates use. They stay in the input. The SFT annotations of those fields are the scripted policy's own estimates, so the two targets would conflict.
+- KL reference: fp32.
+
+**5. Memory.** With the fp32 reference, Phase 3 needs about 72 to 85 GiB free on one GPU.
