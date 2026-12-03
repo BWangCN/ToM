@@ -59,6 +59,76 @@ def batch_from_cache(examples, pad_id, device, dtype):
             "pixel_values": b["pixel_values"].to(device, dtype), "image_grid_thw": b["image_grid_thw"].to(device)}
 
 
+def split_batch(batch):
+    """A left-padded batch -> per-example (ids without padding, pixel rows, grid)."""
+    B = batch["input_ids"].shape[0]
+    pv = batch["pixel_values"].reshape(B, -1, batch["pixel_values"].shape[-1])
+    return [(batch["input_ids"][i][batch["attention_mask"][i].bool()], pv[i], batch["image_grid_thw"][i]) for i in range(B)]
+
+
+def join_batch(items, tails, pad_id, device):
+    """Per-example (ids, pixels, grid), each followed by its `tails` ids (or None) -> one left-padded batch."""
+    seqs = [it[0] if t is None else torch.cat([it[0], torch.as_tensor(t, device=it[0].device, dtype=torch.long)])
+            for it, t in zip(items, tails)]
+    L = max(len(s) for s in seqs)
+    ids = torch.full((len(seqs), L), pad_id, dtype=torch.long, device=device)
+    mask = torch.zeros((len(seqs), L), dtype=torch.long, device=device)
+    for i, s in enumerate(seqs):
+        ids[i, L - len(s):] = s
+        mask[i, L - len(s):] = 1
+    return {"input_ids": ids, "attention_mask": mask, "pixel_values": torch.cat([it[1] for it in items], 0),
+            "image_grid_thw": torch.stack([it[2] for it in items], 0)}
+
+
+def block_roles(ids, info, n_action_tokens=G.N_ACTION_TOKENS):
+    """What ActionBlockMask allows at each generated token, from the token ids alone:
+    0 = anything, 1 = action tokens only, 2 = <|traj_future_end|> only."""
+    out, start, ended = [], None, False
+    for k, v in enumerate(ids):
+        after = None if start is None else k - 1 - start
+        inside = start is not None and not ended and after <= n_action_tokens
+        out.append(0 if not inside else 1 if after < n_action_tokens else 2)
+        if start is None and v == info["ids"]["traj_start"]:
+            start = k
+        if v == info["ids"]["traj_end"]:
+            ended = True
+    return out
+
+
+def score(vlm, batch, gen_ids, info, temperature, mask_actions, pad_id, full=False):
+    """Teacher-forced pass over prompt + generated tokens (one forward, no cache): the log-probability of every
+    generated token under the sampling distribution, softmax(logits / temperature) with the action-block mask if
+    `mask_actions`. This is what the trainer differentiates and what the reproduction test compares with the stored
+    values. batch = the prompts (left-padded, as in generate); gen_ids = per example the generated token ids.
+    -> dict(logp [N], tokens [N], sizes, log_dist [N, V] if `full`, removed [N] mask-removed mass), N = all tokens."""
+    dev = batch["input_ids"].device
+    b = join_batch(split_batch(batch), gen_ids, pad_id, dev)
+    h = vlm.model(input_ids=b["input_ids"], attention_mask=b["attention_mask"], pixel_values=b["pixel_values"],
+                  image_grid_thw=b["image_grid_thw"]).last_hidden_state
+    L, sizes = b["input_ids"].shape[1], [len(g) for g in gen_ids]
+    pos = torch.zeros_like(b["input_ids"], dtype=torch.bool)
+    for i, n in enumerate(sizes):
+        pos[i, L - n - 1: L - 1] = True                       # the position before a token predicts it
+    logits = vlm.lm_head(h[pos]).float()
+    tokens = torch.cat([torch.as_tensor(g, device=dev, dtype=torch.long) for g in gen_ids])
+    t = temperature if temperature > 0 else 1.0
+    removed = torch.zeros(len(tokens), device=dev)
+    if mask_actions:
+        roles = torch.tensor([r for g in gen_ids for r in block_roles(list(map(int, g)), info)], device=dev)
+        allow = torch.zeros_like(logits, dtype=torch.bool)
+        allow[:, info["i0"]:info["i0"] + G.NUM_BINS] = (roles == 1)[:, None]
+        allow[:, info["ids"]["traj_end"]] = roles == 2
+        block = (roles > 0)[:, None] & ~allow
+        with torch.no_grad():
+            removed = (torch.softmax(logits / t, -1) * block).sum(-1)
+        logits = logits.masked_fill(block, float("-inf"))
+    log_dist = torch.log_softmax(logits / t, -1)
+    out = {"logp": log_dist.gather(-1, tokens[:, None])[:, 0], "tokens": tokens, "sizes": sizes, "removed": removed}
+    if full:
+        out["log_dist"] = log_dist
+    return out
+
+
 class _LogpRecorder(LogitsProcessor):
     """Keeps log softmax(raw logits / temperature) of the token each sequence goes on to pick, one step at a time
     (stacking the full-vocabulary logits of every step costs gigabytes at rollout batch sizes)."""

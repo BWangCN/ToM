@@ -34,24 +34,10 @@ class TwoPaths:
 
     # ------------------------------------------------------------------ batches
     def split(self, batch):
-        """A left-padded batch -> per-example (ids without padding, pixel rows, grid)."""
-        B = batch["input_ids"].shape[0]
-        pv = batch["pixel_values"].reshape(B, -1, batch["pixel_values"].shape[-1])
-        return [(batch["input_ids"][i][batch["attention_mask"][i].bool()], pv[i], batch["image_grid_thw"][i]) for i in range(B)]
+        return vla.split_batch(batch)
 
     def join(self, items, tails=None):
-        """Per-example (ids, pixels, grid), each followed by its `tails` ids -> one left-padded batch."""
-        dev = self.vlm.device
-        seqs = [it[0] if tails is None else torch.cat([it[0], torch.as_tensor(t, device=it[0].device)]) for it, t in
-                zip(items, tails or [None] * len(items))]
-        L = max(len(s) for s in seqs)
-        ids = torch.full((len(seqs), L), self.pad, dtype=torch.long, device=dev)
-        mask = torch.zeros((len(seqs), L), dtype=torch.long, device=dev)
-        for i, s in enumerate(seqs):
-            ids[i, L - len(s):] = s
-            mask[i, L - len(s):] = 1
-        return {"input_ids": ids, "attention_mask": mask, "pixel_values": torch.cat([it[1] for it in items], 0),
-                "image_grid_thw": torch.stack([it[2] for it in items], 0)}
+        return vla.join_batch(items, tails or [None] * len(items), self.pad, self.vlm.device)
 
     # ------------------------------------------------------------------ the two decoders
     def token_full(self, batch):

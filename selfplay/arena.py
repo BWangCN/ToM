@@ -102,14 +102,16 @@ class TokenVLA:
     batched = True
 
     def __init__(self, role, checkpoint, temperature, max_new_tokens, n_action_steps=2, mask_actions=False,
-                 attn="flash_attention_2", name=None):
+                 attn="flash_attention_2", name=None, keep_inputs=False, model=None):
         from . import vla
         self.role, self.temperature, self.max_new, self.n, self.mask = role, temperature, max_new_tokens, n_action_steps, mask_actions
-        self.vlm, self.proc, self.tok, self.info = vla.load_vlm(checkpoint, attn=attn)
+        # model = (vlm, processor, tokenizer, info) reuses a loaded model, e.g. the learner during training
+        self.vlm, self.proc, self.tok, self.info = model or vla.load_vlm(checkpoint, attn=attn)
         self.name = name or f"sft_{role[:3]}"
-        self.seconds = 0.0
+        self.seconds, self.keep_inputs = 0.0, keep_inputs
 
     def query(self, obs_list, batch_size):
+        import torch
         from feint_cr2.policy import clip_unit
         from . import vla
         out, t0 = [], time.time()
@@ -125,6 +127,9 @@ class TokenVLA:
                     "ids": res["ids"][j, :n].tolist(), "logp": [round(float(x), 5) for x in res["logp"][j, :n]],
                     **({"mask_removed": round(float(res["mask_removed"][j, :n].sum()), 6),
                         "mask_removed_max": round(float(res["mask_removed"][j, :n].max()), 6)} if "mask_removed" in res else {})}})
+                if self.keep_inputs:                    # the exact model input of the step, for the rollout record
+                    o = obs_list[s + j]
+                    out[-1]["record"]["obs"] = {"image": o["image"], "instruction": o["instruction"], "state": list(o["state"])}
         self.seconds += time.time() - t0
         return out
 
@@ -186,6 +191,10 @@ def _state(s):
     return [round(float(s[i]), 5) for i in (0, 1, 4, 5, 6)]          # x, y, theta, v, omega
 
 
+def _vel(s):
+    return [round(float(s[2]), 5), round(float(s[3]), 5)]            # vx, vy (arena units per second)
+
+
 def play(scen, attacker, defender, n_action_steps=2, batch_size=128, seed=0, envs=None, rows=None, progress=None):
     """Play every scenario of `scen` (or `rows`, a subset of scen['scenarios']) once. -> list of games, in order.
 
@@ -206,7 +215,9 @@ def play(scen, attacker, defender, n_action_steps=2, batch_size=128, seed=0, env
             if not pol[r].batched:
                 act[r][i] = pol[r].start(env)
         games.append({**sc, "attacker": attacker.name, "defender": defender.name, "outcome": None,
+                      "layout": env.lay.to_dict(), "v_max": {"attacker": env.abody.v_max, "defender": env.dbody.v_max},
                       "traj": {"attacker": [_state(env.a)], "defender": [_state(env.d)]},
+                      "vel": {"attacker": [_vel(env.a)], "defender": [_vel(env.d)]},
                       "cmd": {"attacker": [], "defender": []}, "steps": {r: [] for r in pol if pol[r].batched},
                       "scripted": {r: [] for r in pol if not pol[r].batched}, "decision_steps": 0})
     torch.manual_seed(seed)
@@ -233,6 +244,7 @@ def play(scen, attacker, defender, n_action_steps=2, batch_size=128, seed=0, env
                 d = queue["defender"][i][k] if defender.batched else d_act(env)
                 env.step_both(a, d, scripted_attacker=a is None)
                 g["traj"]["attacker"].append(_state(env.a)); g["traj"]["defender"].append(_state(env.d))
+                g["vel"]["attacker"].append(_vel(env.a)); g["vel"]["defender"].append(_vel(env.d))
                 g["cmd"]["attacker"].append(None if a is None else [round(float(v), 5) for v in a])
                 g["cmd"]["defender"].append([round(float(v), 5) for v in d])
                 if not attacker.batched:
