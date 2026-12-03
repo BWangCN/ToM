@@ -8,7 +8,8 @@ Run directories are under `/srv/shared/mkim229/ToM/selfplay/runs/`. Nothing was 
 
 - **The defender's token output is not less accurate than the expert on the same inputs. It is more accurate.** On SFT validation steps, with the same observation and the same reasoning text, the two executed commands are 0.124 from the SFT target on the token path and 0.208 on the expert path (fractions of top speed). As each path actually runs, it is 0.255 against 0.313. The attacker shows the same pattern.
 - **On the states of real games the two paths give the same command.** With the same text, token and expert differ by 0.17–0.18 on the first command, about what two expert samples differ from each other (0.14–0.15). No attacker kind and no Decision stands out.
-- **So the gap exists only in closed loop, and I did not find its mechanism.** The step-level measurements above do not explain 10 to 15 points of win rate.
+- **So the gap exists only in closed loop.** The step-level measurements do not explain 10 to 15 points of win rate.
+- **Added after the first version of this report (section 3.9): a closed-loop swap test splits the gap into two parts that add up.** Against the default attacker, replacing the token decoder by the expert on the same text lowers the attacker's win rate by 10 points, and sampling the text as the expert path does lowers it by another 6. Random noise on the token commands does nothing. Why the expert's commands play better although they are further from the SFT targets is still open.
 - A different reading of the Phase 1 numbers: the token-path defender plays at about its teacher's level, and the expert-path defender plays well above its teacher (attacker win rate against the default attacker: teacher 0.266, token 0.310, expert 0.172). The question may be why the expert path beats the teacher, not why the tokens are bad.
 - Your lead is confirmed but does not explain the gap: the token path flattens chunks (66 % of the attacker's chunks are one pair repeated, against 18 % of its targets), yet the first two commands, the only ones executed, are the most accurate part of the chunk.
 
@@ -188,6 +189,38 @@ From the logs of the existing runs, 3 epochs each, one shared H200:
 
 The L2 defender's stage 1 ran at half the speed of the L1 defender's on the same amount of data, so a neighbour's job was probably sharing the GPU; expect 3 to 7 hours. Building the new target files and token caches took about one minute per role last time. The existing pipeline asked for 60 GiB free before starting a stage.
 
+### 3.9 Closed-loop swap test (added 2026-12-03, 15:00)
+
+The operator approved the test proposed under D-1 (a) after the first version of this report. One component of the defender's action path is exchanged at a time and the 500 `eval_test` games are played again. Text "greedy" is the argmax text; "sampled" is temperature 0.6 with top-p 0.98, as on the expert path. The action is decoded from that same text by greedy tokens or by the expert. Command: `python -m selfplay.diagnose.swap --text {greedy,sampled} --action {token,expert} [--noise 0.085]`.
+
+Attacker win rate [95 % Wilson], 500 games each:
+
+| Text | Action | vs default attacker | vs honest_only attacker | Run directory |
+| --- | --- | --- | --- | --- |
+| greedy | token (control: the Phase 1 token path at T 0, 0.310 / 0.076) | 0.302 [0.263, 0.344] | 0.076 [0.056, 0.103] | `20261203-144002-swap` |
+| sampled | token | 0.242 [0.207, 0.281] | 0.084 [0.063, 0.112] | `20261203-144913-swap` |
+| greedy | expert | 0.202 [0.169, 0.239] | 0.054 [0.037, 0.077] | `20261203-144947-swap` |
+| sampled | expert (control: the Phase 1 expert path, 0.172 / 0.042) | 0.142 [0.114, 0.175] | 0.058 [0.041, 0.082] | `20261203-144132-swap` |
+| greedy | token + noise 0.085 | 0.324 [0.284, 0.366] | 0.074 [0.054, 0.100] | `20261203-145816-swap` |
+
+Against the default attacker, in points of attacker win rate:
+
+| | Token action | Expert action | Effect of the decoder |
+| --- | --- | --- | --- |
+| Greedy text | 30.2 | 20.2 | −10.0 |
+| Sampled text | 24.2 | 14.2 | −10.0 |
+| Effect of sampling the text | −6.0 | −6.0 | |
+
+Readings:
+
+- Both controls land on their Phase 1 numbers, so the harness plays the same game.
+- **The two effects add up exactly: 10 points from the decoder and 6 from sampling the text**, which together are the 16-point difference between the two controls. Against the honest_only attacker the decoder is worth about 2.5 points and the text nothing; the intervals there overlap, so that part is weak.
+- **The decoder effect is not randomness.** Gaussian noise of the expert's sample spread on the executed commands (0.085 per component, one draw per decision step) leaves the token path where it was (0.324 against 0.302).
+- So the expert's commands are systematically different in a way that wins games, although they are further from the SFT targets (3.1). Together with 3.6 this says the expert path departs from the teacher in a useful direction and the token path does not. The one systematic difference measured so far is in ENGAGE, where the expert aims less directly at the attacker than the tokens do (3.4).
+- The text effect was not visible in Phase 1, where the token path at temperature 0.5 and 0.7 also sampled its action tokens. Here only the text is sampled and the action tokens stay greedy.
+
+Not covered: the attacker role, the other attacker kinds, and more than one seed per setting.
+
 ## 4. Tests
 
 - `python -m pytest tests/selfplay -q`: 21 passed (3 new: the clipping equals the executed command, distance averaging over expert samples, per-game change counts).
@@ -212,14 +245,15 @@ There is no gate for this task. Your question, answered:
 ## 6. Deviations
 
 - **Shared GPUs** (section 15). Each job started only on a GPU with its expected peak plus 20 % free; peak use was 13.5 GiB.
-- **One measurement I had planned was left out on the operator's instruction**: closed-loop games that swap one component (expert-style sampled text with token actions). It is proposed again in section 8.
+- **The closed-loop swap test (3.9) was run without waiting for your answer to D-1**, on the operator's instruction. It uses the existing checkpoints and trains nothing.
 - **Part B uses 60 of the 500 games per attacker kind and path**, not all of them, to keep the run short.
 - **The teacher reference in part B is my construction** (the rule run in shadow); it is not in your list and is unreliable in GUARD, as 3.4 says.
 - **Not started, as instructed**: the output-order rerun, the settings of item 3 (temperature 0.7 with mask, 64 × 8 diversity test, evaluation sets balanced over rho), and Phase 2. `configs/selfplay/base.yaml` and the schema map are unchanged.
 
 ## 7. NOT VERIFIED
 
-- **The mechanism of the closed-loop gap.** Nothing in this report explains it.
+- **Why the expert's commands play better.** The swap test (3.9) locates 10 of the 16 points in the decoder and 6 in the text sampling, and rules out plain noise, but it does not say what the expert does differently.
+- Why sampled text helps the defender by 6 points.
 - Whether the token path's more direct chase in ENGAGE (3.4) costs captures.
 - Whether "token path at teacher level" (3.6) is causal or a coincidence of the numbers.
 - The step-level comparison for the attacker on game states (part B covers the defender only; the attacker passed the gate).
@@ -234,7 +268,15 @@ There is no gate for this task. Your question, answered:
 - (b) Go ahead with the output-order rerun unchanged and treat the token-path level as the baseline that RL starts from.
 - (c) Change how the action tokens are trained in the rerun (for example only the executed commands, or a different target).
 
-Recommendation: (a) first. It is cheap, it uses the existing checkpoints, and (c) cannot be chosen sensibly without it.
+Recommendation when this report was first written: (a) first.
+
+**Update: (a) is done (3.9).** The decoder carries 10 points and the text sampling 6; noise carries none. What this means for the rerun:
+
+- More stage-1 training toward the same targets would not help: the tokens already match them better than the expert does, and matching them gives teacher-level play.
+- The text effect is free to keep: sample the reasoning text and decode the action tokens greedily. With your setting of temperature 0.7 plus the mask the text is already sampled; whether the action tokens should then be greedy is a new choice, and it changes what the trainer's log-probabilities mean for those tokens.
+- The decoder effect needs a decision: (b) accept the token path's level as the RL starting point, since RL optimises the outcome and can move the tokens away from the teacher by itself; or (c) retrain the action tokens on targets that carry what the expert learned, for example the expert's own chunks on the SFT observations.
+
+Recommendation: (b), with the swap numbers as the reference for how much the tokens can gain. (c) makes the tokens imitate a second model and delays the rerun, and what RL should fix is exactly this kind of gap between imitation and winning.
 
 **D-2. Confirm the "leaning" rule** with the numbers in 3.7 (73.1 % agreement with the SFT annotation; 20.7 % undecided).
 
@@ -249,4 +291,4 @@ Recommendation: lag 0 and gain 0.25.
 
 ## 9. What comes next
 
-Waiting for D-1. Then, in order: the output-order rerun (new SFT targets, stage 1 and 2 for both roles, about 2 hours for the attacker and 5 to 9 hours for the defender), the Phase 0 format checks and the Phase 1 matrix again with the settings of item 3, and Phase 2 once D-2 and D-3 are settled.
+Waiting for D-1 (now a choice between (b) and (c)). Then, in order: the output-order rerun (new SFT targets, stage 1 and 2 for both roles, about 2 hours for the attacker and 5 to 9 hours for the defender), the Phase 0 format checks and the Phase 1 matrix again with the settings of item 3, and Phase 2 once D-2 and D-3 are settled.
