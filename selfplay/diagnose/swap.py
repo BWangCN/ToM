@@ -5,6 +5,9 @@ a time and the games are played again on eval_test against scripted attackers.
   --text sampled   the reasoning text is sampled as on the expert path (temperature 0.6, top-p 0.98)
   --action token   the 16 action tokens are decoded greedily after that text
   --action expert  the flow-matching expert decodes the chunk after that text
+  --action expert_mean   the mean of 8 expert samples after that text
+  --expert-noise   with --action token: the expert's own sampling noise (one expert sample minus the mean of 8) is
+                   added to the executed token commands
   --noise S        Gaussian noise of standard deviation S per component is added to the executed commands
                    (one draw per decision step, the same for its two commands), then they are clipped as usual
 
@@ -26,8 +29,9 @@ from ..audit.common import setup
 class SwapDefender:
     batched, name, role = True, "sft_def", "defender"
 
-    def __init__(self, tp, text, action, noise, n_action_steps, seed):
+    def __init__(self, tp, text, action, noise, n_action_steps, seed, expert_noise=False):
         self.tp, self.text, self.action, self.noise, self.n = tp, text, action, noise, n_action_steps
+        self.expert_noise = expert_noise
         self.rng, self.seconds = np.random.default_rng(seed), 0.0
 
     def query(self, obs_list, batch_size):
@@ -51,7 +55,15 @@ class SwapDefender:
             sel = [b for b in range(B) if tails[b] is not None]
             if sel:
                 pre = tp.join([items[b] for b in sel], [tails[b].to(tp.vlm.device) for b in sel])
-                chunk[sel] = tp.token_chunk(pre)[0] if self.action == "token" else tp.expert_chunk(pre, 1)[:, 0]
+                if self.action == "token":
+                    chunk[sel] = tp.token_chunk(pre)[0]
+                    if self.expert_noise:
+                        ex = tp.expert_chunk(pre, 8)
+                        chunk[sel] = chunk[sel] + (ex[:, 0] - ex.mean(1))
+                elif self.action == "expert":
+                    chunk[sel] = tp.expert_chunk(pre, 1)[:, 0]
+                else:
+                    chunk[sel] = tp.expert_chunk(pre, 8).mean(1)
             for b in range(B):
                 text = "" if tails[b] is None else tp.tok.decode(tails[b], skip_special_tokens=False)
                 coc = text.replace(G.COT_START, "").replace(G.COT_END, "")
@@ -70,13 +82,15 @@ class SwapDefender:
 
 def main(argv=None):
     args, cfg, paths, run, say = setup("swap", need_mib=16000, argv=argv, extra={
-        "--text": dict(required=True, choices=("greedy", "sampled")), "--action": dict(required=True, choices=("token", "expert")),
+        "--text": dict(required=True, choices=("greedy", "sampled")), "--action": dict(required=True, choices=("token", "expert", "expert_mean")),
+        "--expert-noise": dict(action="store_true"),
         "--noise": dict(type=float, default=0.0), "--kinds": dict(nargs="*", default=["default", "honest_only"]),
         "--batch": dict(type=int, default=128), "--n": dict(type=int, default=None)})
     import torch
     from .. import arena, scenarios, stats
     from .paths import TwoPaths
-    label = f"{args.text} text + {args.action} action" + (f" + noise {args.noise:g}" if args.noise else "")
+    label = (f"{args.text} text + {args.action} action" + (f" + noise {args.noise:g}" if args.noise else "")
+             + (" + expert sampling noise" if args.expert_noise else ""))
     say("setting:", label)
     tp = TwoPaths("defender", paths, cfg)
     scen = scenarios.load("eval_test", cfg)
@@ -85,7 +99,7 @@ def main(argv=None):
     (run / "games").mkdir()
     res = {}
     for kind in args.kinds:
-        dfn = SwapDefender(tp, args.text, args.action, args.noise, cfg["model"]["n_action_steps"], args.seed)
+        dfn = SwapDefender(tp, args.text, args.action, args.noise, cfg["model"]["n_action_steps"], args.seed, args.expert_noise)
         t0 = time.time()
         games = arena.play(scen, arena.Scripted("attacker", kind), dfn, cfg["model"]["n_action_steps"], args.batch,
                            args.seed, envs=envs, rows=rows)
