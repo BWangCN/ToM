@@ -30,3 +30,12 @@ splits:
     law: [pure, bearing]
     p_err: 0.0
     dart: false
+  selfplay_train:              # training scenarios: seeds from 10,000,000; scripted defenders from the 16 training combos
+    n: 1000000
+    seed_offset: 10000000
+    combos: train
+    rho: [0.8, 0.95, 1.1, 1.25]
+    depth: [0.15, 0.5, 0.85]
+    law: [pure, bearing]
+    p_err: 0.0
+    dart: false

@@ -113,6 +113,7 @@ def score(vlm, batch, gen_ids, info, temperature, mask_actions, pad_id, full=Fal
     tokens = torch.cat([torch.as_tensor(g, device=dev, dtype=torch.long) for g in gen_ids])
     t = temperature if temperature > 0 else 1.0
     removed = torch.zeros(len(tokens), device=dev)
+    logp_plain = torch.log_softmax(logits, -1).gather(-1, tokens[:, None])[:, 0]      # temperature 1, no mask
     if mask_actions:
         roles = torch.tensor([r for g in gen_ids for r in block_roles(list(map(int, g)), info)], device=dev)
         allow = torch.zeros_like(logits, dtype=torch.bool)
@@ -123,7 +124,8 @@ def score(vlm, batch, gen_ids, info, temperature, mask_actions, pad_id, full=Fal
             removed = (torch.softmax(logits / t, -1) * block).sum(-1)
         logits = logits.masked_fill(block, float("-inf"))
     log_dist = torch.log_softmax(logits / t, -1)
-    out = {"logp": log_dist.gather(-1, tokens[:, None])[:, 0], "tokens": tokens, "sizes": sizes, "removed": removed}
+    out = {"logp": log_dist.gather(-1, tokens[:, None])[:, 0], "tokens": tokens, "sizes": sizes, "removed": removed,
+           "logp_plain": logp_plain}
     if full:
         out["log_dist"] = log_dist
     return out

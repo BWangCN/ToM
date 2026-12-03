@@ -102,11 +102,11 @@ class TokenVLA:
     batched = True
 
     def __init__(self, role, checkpoint, temperature, max_new_tokens, n_action_steps=2, mask_actions=False,
-                 attn="flash_attention_2", name=None, keep_inputs=False, model=None):
+                 attn="flash_attention_2", name=None, keep_inputs=False, model=None, device="cuda"):
         from . import vla
         self.role, self.temperature, self.max_new, self.n, self.mask = role, temperature, max_new_tokens, n_action_steps, mask_actions
         # model = (vlm, processor, tokenizer, info) reuses a loaded model, e.g. the learner during training
-        self.vlm, self.proc, self.tok, self.info = model or vla.load_vlm(checkpoint, attn=attn)
+        self.vlm, self.proc, self.tok, self.info = model or vla.load_vlm(checkpoint, device=device, attn=attn)
         self.name = name or f"sft_{role[:3]}"
         self.seconds, self.keep_inputs = 0.0, keep_inputs
 

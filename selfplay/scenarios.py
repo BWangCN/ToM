@@ -74,6 +74,16 @@ def build_balanced(name, cfg, start=1000, span=4000):
     return {"name": name, "splits_file": cfg["paths"]["sim_splits"], "split": base, "scenarios": rows}
 
 
+def training(cfg, indices):
+    """Training scenarios (seeds from seeds.train_min): the rows of the given indices of the selfplay_train split."""
+    import yaml
+    sp = yaml.safe_load(open(C.resolve(cfg["paths"]["sim_splits"])))
+    rows = _rows(sp, "selfplay_train", indices, [])
+    for r in rows:
+        C.check_seed(r["seed"], "train", cfg)
+    return {"name": "selfplay_train", "splits_file": cfg["paths"]["sim_splits"], "split": "selfplay_train", "scenarios": rows}
+
+
 def released_test_id(cfg):
     """The released test_id episodes, by the simulator's own splits file. Their seeds (2,000,000+) are outside the
     evaluation range: this set only replicates the reported numbers and is never used for training or selection."""
