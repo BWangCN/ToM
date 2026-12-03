@@ -14,6 +14,9 @@ paths:
   l2_episodes: VLA/l2_data/passive/episodes
   output_root: /srv/shared/mkim229/ToM/selfplay
   schema_map: configs/selfplay/schema_map.yaml
+  sim_splits: configs/selfplay/sim_splits.yaml
+  opponents: configs/selfplay/opponents.yaml
+  eval_dir: selfplay/eval
 
 machine:
   python_env: cosmos
@@ -36,6 +39,12 @@ rollout:
   top_p: 1.0                   # off (fixed by design)
   repetition_penalty: 1.0      # off (fixed by design)
   batch_size: 64               # phase 0 proposal: one pilot iteration (S x G = 64 games) in one batch; 512 fits in 20 GiB
+  mask_action_block: false     # true: inside the action block only action tokens can be sampled (phase-1 option)
+
+expert:                        # the SFT + expert path, evaluation only: the settings behind the reported numbers
+  temperature: 0.6
+  top_p: 0.98
+  max_generation_length: 96
 
 labels:
   predict_horizon_s: 1.2       # phase 0 proposal (schema map: the scripted attacker's own 12-step look-ahead)
@@ -70,6 +79,7 @@ eval:
   eval_dev: 200
   eval_test: 500
 
-seeds:
+seeds:                         # provisional (phase-0 decision D-f): the brief's ranges collide with the SFT data
+  eval_min: 10000              # the SFT training data used seeds 0-3,999
   eval_max: 100000             # evaluation seeds are below this
-  train_min: 1000000           # training seeds start here
+  train_min: 10000000          # training seeds start here (SFT val/test use 1,000,000-3,000,399)

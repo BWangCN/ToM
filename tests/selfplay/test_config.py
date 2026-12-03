@@ -14,7 +14,7 @@ SECTION_11 = {
     "train": ["minibatch_size", "clip_eps", "belief_weight", "kl_weight", "sft_weight", "sft_minibatch_frac",
               "w_acc", "w_agr", "lr", "warmup_iters", "grad_clip"],
     "eval": ["eval_dev", "eval_test"],
-    "seeds": ["eval_max", "train_min"],
+    "seeds": ["eval_min", "eval_max", "train_min"],
 }
 
 
@@ -38,8 +38,10 @@ def test_overrides_and_paths():
 def test_seed_rule():
     cfg = C.load()
     assert C.check_seed(99_999, "eval", cfg) == 99_999
-    assert C.check_seed(1_000_000, "train", cfg) == 1_000_000
-    for seed, kind in ((100_000, "eval"), (999_999, "train"), (5, "train"), (5, "test")):
+    with pytest.raises(ValueError):
+        C.check_seed(3_999, "eval", cfg)          # the SFT training seeds
+    assert C.check_seed(10_000_000, "train", cfg) == 10_000_000
+    for seed, kind in ((100_000, "eval"), (3_000_399, "train"), (5, "train"), (5, "test")):
         with pytest.raises(ValueError):
             C.check_seed(seed, kind, cfg)
 

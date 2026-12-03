@@ -1,0 +1,14 @@
+# Scripted opponents and the held-out split (brief section 6, task 5). The policies are the simulator's and
+# feint_def's own classes, used as they are. Held-out types never enter an opponent pool.
+#
+# Defender type = family x (tau, g): 4 families x 20 combos = 80 types. Held out: the 4 (tau, g) combos the
+# simulator itself holds out for test_id, in every family (16 of 80 types, 4 to 1). The SFT attacker has never played
+# against them. rho, depth and law come from the scenario and are not part of the split.
+# Attacker type = kind: 5 kinds, 1 held out (4 to 1).
+defender:
+  families: [l1, l2_passive, l2_bait, l2_both]     # GreedyDefender; feint_def.l2_defender.VARIANTS
+  held_out_combos: [[1, 0.8], [2, 0.25], [4, 0.5], [5, 0.1]]
+attacker:
+  train: [default, feint_full, far_only, honest_only]   # feint_sim.attacker.KINDS
+  held_out: [near_only]                                  # FAR always honest, NEAR feints
+  reference: [honest_sprint]                             # straight at the true goal; a floor, never in a pool

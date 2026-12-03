@@ -1,0 +1,32 @@
+# Scenario splits of the self-play experiment, in the format of the simulator's own configs/splits.yaml
+# (feint_sim.generate.episode_setup: scenario seed = seed_offset + index, true goal = left for even indices).
+# The simulator's file is untouched; its seeds are 0-3,999 (SFT train), 1,000,000+ (val), 2,000,000+ (test_id) and
+# 3,000,000+ (test_ood), so the evaluation seeds here start at 10,000 and the training seeds at 10,000,000
+# (phase-0 report, decision D-f; provisional until Beichen confirms).
+# Every split draws the scripted defender's (tau, g) from all 20 combos; configs/selfplay/opponents.yaml says which
+# of them are held out. rho, depth, law, p_err and dart are those of the simulator's test_id split.
+held_out_combos: [[1, 0.8], [2, 0.25], [4, 0.5], [5, 0.1]]
+
+splits:
+  eval_dev:
+    n: 200
+    seed_offset: 10000
+    combos: explicit
+    taus: [1, 2, 3, 4, 5]
+    gs: [0.1, 0.25, 0.5, 0.8]
+    rho: [0.8, 0.95, 1.1, 1.25]
+    depth: [0.15, 0.5, 0.85]
+    law: [pure, bearing]
+    p_err: 0.0
+    dart: false
+  eval_test:
+    n: 500
+    seed_offset: 20000
+    combos: explicit
+    taus: [1, 2, 3, 4, 5]
+    gs: [0.1, 0.25, 0.5, 0.8]
+    rho: [0.8, 0.95, 1.1, 1.25]
+    depth: [0.15, 0.5, 0.85]
+    law: [pure, bearing]
+    p_err: 0.0
+    dart: false

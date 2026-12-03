@@ -57,9 +57,9 @@ def git_state():
             "dirty_selfplay": bool(g("status", "--porcelain", "--", "selfplay", "configs/selfplay", "tests/selfplay"))}
 
 
-def start_run(name, cfg, seed):
-    """OUTPUT_ROOT/runs/<time>-<name>/ with the resolved config, the seed and the git commit."""
-    run = resolve(cfg["paths"]["output_root"]) / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}"
+def start_run(name, cfg, seed, run=None):
+    """OUTPUT_ROOT/runs/<time>-<name>/ (or `run`) with the resolved config, the seed and the git commit."""
+    run = Path(run) if run else resolve(cfg["paths"]["output_root"]) / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}"
     run.mkdir(parents=True, exist_ok=False)
     yaml.safe_dump(cfg, open(run / "config.yaml", "w"), sort_keys=False)
     json.dump({"name": name, "seed": seed, "git": git_state(), "argv": sys.argv, "host": socket.gethostname(),
@@ -68,9 +68,9 @@ def start_run(name, cfg, seed):
 
 
 def check_seed(seed, kind, cfg):
-    """kind = 'eval' (below seeds.eval_max) or 'train' (from seeds.train_min)."""
+    """kind = 'eval' (seeds.eval_min <= seed < seeds.eval_max) or 'train' (from seeds.train_min)."""
     s = cfg["seeds"]
-    ok = seed < s["eval_max"] if kind == "eval" else seed >= s["train_min"]
+    ok = s.get("eval_min", 0) <= seed < s["eval_max"] if kind == "eval" else seed >= s["train_min"]
     if kind not in ("eval", "train") or not ok:
         raise ValueError(f"seed {seed} is not a valid {kind} seed")
     return seed
