@@ -508,3 +508,15 @@ One lead: in the Phase 0 examples the attacker's chunk is one pair repeated eigh
 - KL reference: fp32.
 
 **5. Memory.** With the fp32 reference, Phase 3 needs about 72 to 85 GiB free on one GPU.
+
+### Amendments (Beichen, 2026-12-03, after the token-gap diagnosis)
+
+The diagnosis answers the question. Time is short, so the goal now is to get the whole loop running. This overrides everything above where it differs.
+
+1. **Gap: option (b).** The token path plays at its teacher's level, so the action tokens are fine as they are. The 10-point token-against-expert gate of this section is dropped. Both paths still run in the Phase 1 matrix and the difference is reported, but it no longer stops anything. The token-path SFT models are the baseline that RL starts from. SFT + expert stays as evaluation-only opponents.
+2. **Output-order rerun: start now.** Opponent line before the Decision line, stage 1 and stage 2 for both roles, new checkpoint names. The action tokens are trained exactly as before.
+3. **Memory.** Read the actual peak memory of stage 1 and stage 2 from the existing logs, or measure it. If peak + 20 % fits in what is free, lower the 60 GiB check and start today. If it does not, send Beichen the number and the hours needed right away so a window can be requested. For Phase 3 keep the fp32 reference; if memory is short there, use a smaller minibatch with gradient accumulation to the same effective batch, not a bf16 reference.
+4. **"Leaning" rule: confirmed.** Recompute the belief with lag 0 and gain 0.25 for every game in Phase 2 and 3, whoever the attacker is. Rerun the table of section 3.7 of the diagnosis report with these fixed values and put it in the Phase 2 report. This does not block anything.
+5. **Phase 3 loss.** The policy-gradient term covers the Decision tokens and the first four action tokens only (the two executed commands). The other twelve action tokens get the KL term only, since they never reach the simulator.
+6. **Do not wait between phases.** After the rerun: the Phase 0 format checks, the Phase 1 matrix with the settings of item 3 of the previous amendment, Phase 2, and the Phase 3 pilot, in that order. Send the report at each step and continue if its gate passes. Stop and ask only if a gate fails or something needs a decision the brief does not cover.
+7. **Swap test: background only, lowest priority.** While the rerun trains or waits for memory, and only if a GPU has room, run on the existing checkpoints: the 500 `eval_test` scenarios of Phase 1, default and feint_full attackers, with the defender as (A) greedy text + expert actions, (B) greedy text + greedy action tokens + the expert's sampling noise on the executed commands (one expert sample minus the mean of 8), (C) greedy text + the mean of 8 expert samples. Report the attacker win rates with whichever report comes next. It must never delay the rerun; skip it if it would.
