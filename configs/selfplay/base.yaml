@@ -55,7 +55,7 @@ selfplay:
   S: 8
   n_iters: 20
   n_rounds: 2
-  first_learner: null          # phase 1
+  first_learner: attacker      # phase 1: the attacker wins 0.258 (T 0) to 0.362 (T 0.5) of SFT against SFT
   pool_scripted_frac: 0.2
   pool_latest_prob: 0.625
   pool_max_versions: 4

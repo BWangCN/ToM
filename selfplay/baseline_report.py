@@ -69,7 +69,7 @@ def figure(data, set_name, paths, out):
         ax.set_xlabel("opponent" + (" (defender)" if role == "attacker" else " (attacker)"))
         ax.set_title(f"SFT {role}: win rate on {set_name}")
         ax.set_ylim(0, 1); ax.grid(axis="y", alpha=0.3); ax.legend(fontsize=8, title="action path")
-    axes[0].set_ylabel("win rate of the SFT model (fraction of games), 95 % Wilson interval")
+    axes[0].set_ylabel("win rate of the SFT model\n(fraction of games, 95 % Wilson)")
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     plt.close(fig)
