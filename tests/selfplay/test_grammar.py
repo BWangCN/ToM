@@ -55,3 +55,24 @@ def test_action_decoding_matches_the_sft_quantiser():
     assert np.allclose(G.dequantize(ids), dequantize(ids))
     assert np.abs(np.asarray(G.dequantize(ids)) - chunk).max() <= 1 / 255 + 1e-9
     assert G.parse("attacker", frame(ATT, "".join(f"<i{k}>" for k in ids)))["chunk"] == G.dequantize(ids)
+
+
+def test_both_line_orders_parse_to_the_same_fields():
+    from selfplay import sft_order as S
+    att = "Decision: CUT right\nDefender: left, deceived, lag ~3, ENGAGE, cut safe\nBecause: It has bought the fake."
+    dfn = ("Decision: GUARD left (hedged)\nAttacker: leaning left 0.49, far 0.52, seen ~4 steps late, thinks I guard left, "
+           "bait off\nBecause: It can still cut.")
+    for role, coc in (("attacker", att), ("defender", dfn)):
+        f1, s1 = G.parse_coc(role, coc)
+        new = S.reorder(coc)
+        f2, s2 = G.parse_coc(role, new)
+        assert f1 == f2 and f1 is not None
+        assert G.line_order(coc) == "decision_first" and G.line_order(new) == "opponent_first"
+        for k, (a, b) in s2.items():
+            assert new[a:b] == f2[k]
+        order = sorted((k for k in s2), key=lambda k: s2[k][0])
+        assert tuple(order) == tuple(k for k in G.FIELDS_OPPONENT_FIRST[role] if k in s2)
+        text = f"{G.COT_START}{new}{G.COT_END}{G.TRAJ_START}{'<i7>' * 16}{G.TRAJ_END}"
+        p = G.parse(role, text)
+        assert not p["malformed"] and p["order"] == "opponent_first"
+    assert G.parse_coc("attacker", "Defender: left, deceived, lag ~3, ENGAGE, cut safe\nBecause: x")[0] is None

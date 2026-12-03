@@ -88,9 +88,11 @@ class ActionBlockMask(LogitsProcessor):
     def __init__(self, info, n_prompt, n_action_tokens=G.N_ACTION_TOKENS):
         self.start, self.end, self.i0 = info["ids"]["traj_start"], info["ids"]["traj_end"], info["i0"]
         self.n0, self.n = n_prompt, n_action_tokens
+        self.t, self.removed = 1.0, []          # removed[k][b]: probability mass the mask took away at step k
 
     def __call__(self, input_ids, scores):
         gen = input_ids[:, self.n0:]
+        self.removed.append(torch.zeros(scores.shape[0], device=scores.device))
         if gen.shape[1] == 0:
             return scores
         is_start = gen == self.start
@@ -101,6 +103,8 @@ class ActionBlockMask(LogitsProcessor):
         allow = torch.zeros_like(scores, dtype=torch.bool)
         allow[:, self.i0:self.i0 + G.NUM_BINS] = (inside & (after < self.n))[:, None]
         allow[:, self.end] = inside & (after == self.n)
+        p = torch.softmax(scores.float() / self.t, -1)
+        self.removed[-1] = torch.where(inside, (p * (~allow)).sum(-1), self.removed[-1])
         return torch.where(inside[:, None] & ~allow, torch.full_like(scores, float("-inf")), scores)
 
 
@@ -118,10 +122,13 @@ def generate(vlm, batch, info, temperature, max_new_tokens, seed=None, check=Fal
     t = temperature if temperature > 0 else 1.0
     n0 = batch["input_ids"].shape[1]
     rec = _LogpRecorder(t, n0)                    # first in the processor list: it sees the raw logits
+    mask = ActionBlockMask(info, n0) if mask_actions else None
+    if mask is not None:
+        mask.t = t
     kw = dict(do_sample=True, temperature=float(temperature), top_k=0, top_p=float(top_p)) if temperature > 0 else dict(do_sample=False)
     with torch.autocast("cuda", dtype=torch.bfloat16, enabled=batch["input_ids"].is_cuda):
         out = vlm.generate(**batch, max_new_tokens=max_new_tokens, eos_token_id=stop, repetition_penalty=1.0,
-                           logits_processor=LogitsProcessorList(([ActionBlockMask(info, n0)] if mask_actions else []) + [rec]),
+                           logits_processor=LogitsProcessorList(([mask] if mask_actions else []) + [rec]),
                            return_dict_in_generate=True,
                            output_logits=check, output_scores=check, **kw)
     ids = out.sequences[:, n0:]
@@ -131,6 +138,8 @@ def generate(vlm, batch, info, temperature, max_new_tokens, seed=None, check=Fal
     length = torch.where(ended, is_stop.float().argmax(1) + 1, torch.full_like(ended, ids.shape[1], dtype=torch.long))
     live = torch.arange(ids.shape[1], device=ids.device)[None] < length[:, None]
     res = {"ids": ids.cpu(), "logp": (logp * live).cpu(), "length": length.cpu()}
+    if mask is not None:                          # [B, T]: mass removed before each generated token was drawn
+        res["mask_removed"] = (torch.stack(mask.removed[: ids.shape[1]], 1) * live).cpu()
     if check:
         logits = torch.stack([x.float().cpu() for x in out.logits], 1)          # on the CPU: B x T x vocabulary
         scores = torch.stack([x.float().cpu() for x in out.scores], 1)

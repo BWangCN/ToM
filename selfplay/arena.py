@@ -122,7 +122,9 @@ class TokenVLA:
                 fields = None if p["fields"] is None else {k: v for k, v in p["fields"].items() if k != "because"}
                 out.append({"commands": cmds, "record": {
                     "text": d["text"], "malformed": bool(p["malformed"]), "reason": p["reason"], "fields": fields,
-                    "ids": res["ids"][j, :n].tolist(), "logp": [round(float(x), 5) for x in res["logp"][j, :n]]}})
+                    "ids": res["ids"][j, :n].tolist(), "logp": [round(float(x), 5) for x in res["logp"][j, :n]],
+                    **({"mask_removed": round(float(res["mask_removed"][j, :n].sum()), 6),
+                        "mask_removed_max": round(float(res["mask_removed"][j, :n].max()), 6)} if "mask_removed" in res else {})}})
         self.seconds += time.time() - t0
         return out
 
