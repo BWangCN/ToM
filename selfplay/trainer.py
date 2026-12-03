@@ -212,7 +212,9 @@ class Learner:
         for j, part in enumerate(mbs):
             sc = self._score(self.vlm, part, full=True)
             with torch.no_grad():
-                ref = self._score(self.ref, part, full=True)["log_dist"].to(dev)
+                ref = self._score(self.ref, part, full=True)["log_dist"]
+                if ref.device != dev:           # through the CPU: direct copies between GPUs return wrong data on
+                    ref = ref.cpu().to(dev)     # this machine when GPU 0 is involved (measured 2026-12-03)
             old = torch.cat([r["logp_old"] for r in part]).to(dev)
             adv = torch.cat([torch.full((len(r["ids"]),), float(r["adv"])) for r in part]).to(dev)
             cm = torch.cat([torch.tensor(r["choice"]) for r in part]).to(dev)
@@ -221,36 +223,40 @@ class Learner:
                                                          torch.zeros_like(ref))).sum(-1)
             l_kl = kl_tok.mean()
             loss = l_choice + tc["kl_weight"] * l_kl
-            l_belief = torch.zeros((), device=dev)
+            l_belief, terms, n_lab = torch.zeros((), device=dev), [], 0
+            changed = [] if shared else [r for r in part if r["rel_changed"]]
             if not shared:
-                same, i, terms = [], 0, []
+                same, i = [], 0
                 for r in part:                                  # labels equal to what was written: the same forward
                     if r["label_pos"] and not r["rel_changed"]:
                         same += [i + k for k in r["label_pos"]]
                     i += len(r["ids"])
-                if same:
-                    terms.append(sc["logp_plain"][torch.tensor(same, device=dev)])
-                changed = [r for r in part if r["rel_changed"]]
-                if changed:                                     # a second forward on the relabelled sequences
-                    s2 = self._score(self.vlm, changed, ids_key="rel_ids", temperature=1.0, mask=False)
-                    pos, i = [], 0
-                    for r in changed:
-                        pos += [i + k for k in r["label_pos"]]
-                        i += len(r["rel_ids"])
-                    terms.append(s2["logp_plain"][torch.tensor(pos, device=dev)])
-                if terms:
-                    l_belief = L.belief_loss(torch.cat(terms))
-                    loss = loss + tc["belief_weight"] * l_belief
+                n_lab = len(same) + sum(len(r["label_pos"]) for r in changed)
+                if same:                                        # mean over all label tokens of the minibatch
+                    part1 = -sc["logp_plain"][torch.tensor(same, device=dev)].sum() / n_lab
+                    l_belief = l_belief + part1.detach()
+                    loss = loss + tc["belief_weight"] * part1
             (loss / accum).backward()
-            l_sft = self.sft_loss([ds[rng.randrange(len(ds))] for _ in range(n_sft)])
-            (tc["sft_weight"] * l_sft / accum).backward()
             with torch.no_grad():
                 dv = (sc["logp"] - old).abs()
                 log["ratio_dev"].append(float(dv[cm].max()) if bool(cm.any()) else 0.0)
                 log["kl_max"].append(float(kl_tok.max()))
+            del sc, ref, loss, kl_tok                           # free the first graph before the next forward
+            if changed:                                         # a second forward on the relabelled sequences
+                s2 = self._score(self.vlm, changed, ids_key="rel_ids", temperature=1.0, mask=False)
+                pos, i = [], 0
+                for r in changed:
+                    pos += [i + k for k in r["label_pos"]]
+                    i += len(r["rel_ids"])
+                part2 = -s2["logp_plain"][torch.tensor(pos, device=dev)].sum() / n_lab
+                (tc["belief_weight"] * part2 / accum).backward()
+                l_belief = l_belief + part2.detach()
+                del s2, part2
+            l_sft = self.sft_loss([ds[rng.randrange(len(ds))] for _ in range(n_sft)])
+            (tc["sft_weight"] * l_sft / accum).backward()
             for k, v in (("l_choice", l_choice), ("l_belief", l_belief), ("l_kl", l_kl), ("l_sft", l_sft)):
                 log[k].append(float(v.detach()))
-            del sc, ref, loss
+            del l_sft
             if (j + 1) % accum == 0 or j == len(mbs) - 1:
                 log["grad_norm"].append(float(torch.nn.utils.clip_grad_norm_(self.vlm.parameters(), tc["grad_clip"])))
                 self.opt.step()

@@ -104,7 +104,7 @@ def score(vlm, batch, gen_ids, info, temperature, mask_actions, pad_id, full=Fal
     dev = batch["input_ids"].device
     b = join_batch(split_batch(batch), gen_ids, pad_id, dev)
     h = vlm.model(input_ids=b["input_ids"], attention_mask=b["attention_mask"], pixel_values=b["pixel_values"],
-                  image_grid_thw=b["image_grid_thw"]).last_hidden_state
+                  image_grid_thw=b["image_grid_thw"], use_cache=False).last_hidden_state
     L, sizes = b["input_ids"].shape[1], [len(g) for g in gen_ids]
     pos = torch.zeros_like(b["input_ids"], dtype=torch.bool)
     for i, n in enumerate(sizes):
@@ -113,7 +113,8 @@ def score(vlm, batch, gen_ids, info, temperature, mask_actions, pad_id, full=Fal
     tokens = torch.cat([torch.as_tensor(g, device=dev, dtype=torch.long) for g in gen_ids])
     t = temperature if temperature > 0 else 1.0
     removed = torch.zeros(len(tokens), device=dev)
-    logp_plain = torch.log_softmax(logits, -1).gather(-1, tokens[:, None])[:, 0]      # temperature 1, no mask
+    # temperature 1, no mask (without keeping a second vocabulary-sized tensor in the graph)
+    logp_plain = logits.gather(-1, tokens[:, None])[:, 0] - torch.logsumexp(logits, -1)
     if mask_actions:
         roles = torch.tensor([r for g in gen_ids for r in block_roles(list(map(int, g)), info)], device=dev)
         allow = torch.zeros_like(logits, dtype=torch.bool)

@@ -66,9 +66,9 @@ selfplay:
   kl_stop: 0.3                 # nats per token
 
 train:
-  minibatch_size: 4            # section 15: a smaller minibatch with gradient accumulation to the same effective batch
-  accumulate: 4                # optimizer step every 4 minibatches: effective batch 16
-  need_mib_learner: 46000      # expected peak of the learner's GPU at minibatch 4 (fp32 weights, gradients, AdamW)
+  minibatch_size: 2            # section 15: a smaller minibatch with gradient accumulation to the same effective batch
+  accumulate: 8                # optimizer step every 8 minibatches: effective batch 16
+  need_mib_learner: 41000      # expected peak of the learner's GPU at minibatch 2 (fp32 weights, gradients, AdamW)
   need_mib_frozen: 16000       # fp32 reference + one bf16 opponent
   clip_eps: 0.2
   belief_weight: 1.0
