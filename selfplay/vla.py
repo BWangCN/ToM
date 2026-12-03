@@ -179,7 +179,8 @@ class ActionBlockMask(LogitsProcessor):
 
 
 @torch.no_grad()
-def generate(vlm, batch, info, temperature, max_new_tokens, seed=None, check=False, top_p=1.0, mask_actions=False):
+def generate(vlm, batch, info, temperature, max_new_tokens, seed=None, check=False, top_p=1.0, mask_actions=False,
+             autocast=True):
     """-> dict(ids [B, T] long, logp [B, T] float, length [B]). logp is under softmax(logits / temperature); with
     temperature 0 the tokens are the argmax and logp is reported at temperature 1. Positions past a sequence's
     end hold pad ids and logp 0. check=True also verifies that generate() applied nothing but the temperature
@@ -196,7 +197,7 @@ def generate(vlm, batch, info, temperature, max_new_tokens, seed=None, check=Fal
     if mask is not None:
         mask.t = t
     kw = dict(do_sample=True, temperature=float(temperature), top_k=0, top_p=float(top_p)) if temperature > 0 else dict(do_sample=False)
-    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=batch["input_ids"].is_cuda):
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=autocast and batch["input_ids"].is_cuda):
         out = vlm.generate(**batch, max_new_tokens=max_new_tokens, eos_token_id=stop, repetition_penalty=1.0,
                            logits_processor=LogitsProcessorList(([mask] if mask_actions else []) + [rec]),
                            return_dict_in_generate=True,
