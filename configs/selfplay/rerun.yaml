@@ -15,10 +15,13 @@ paths:
 model:
   line_order: opponent_first
 
+# Section 15 asked for 0.7 with the action-block mask unless the diversity test says otherwise. The test
+# (64 eval_dev_v2 scenarios x 8 games, SFT against SFT) gave 60 of 64 mixed groups at 0.5 without the mask and
+# 61 of 64 at 0.7 with it: not clearly higher, so the rule of section 15 sends us back to 0.5 without the mask.
 rollout:
-  rollout_temperature: 0.7
-  opponent_temperature: 0.7
-  mask_action_block: true      # the trainer applies the same mask when it recomputes log-probabilities and the KL
+  rollout_temperature: 0.5
+  opponent_temperature: 0.5
+  mask_action_block: false     # the trainer uses the same setting when it recomputes log-probabilities and the KL
 
 eval:
   dev_set: eval_dev_v2         # balanced over rho and the goal side

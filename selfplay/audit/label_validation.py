@@ -110,7 +110,7 @@ def main(argv=None):
     root = Path(paths["l2_episodes"]) / "train"
     eps = sorted(root.glob("ep*"))
     eps = eps[: args.l2_episodes]                 # consecutive episodes: the true goal alternates with the index
-    label, match, pair, dev = Counter(), Counter(), Counter(), 0.0
+    label, match, pair, dev, examples = Counter(), Counter(), Counter(), 0.0, {}
     by = {k: defaultdict(Counter) for k in ("third", "kind", "decision")}
     for ep in eps:
         meta = json.load(open(ep / "meta.json"))
@@ -126,6 +126,11 @@ def main(argv=None):
             sft = H.side_of(r["belief"], th["lean_threshold"], "undecided")
             lab_ = "undecided" if abs(b[t]) < th["lean_threshold"] else true
             label[lab_] += 1; match[lab_ == sft] += 1; pair[f"label {lab_} | SFT {sft}"] += 1
+            if lab_ != sft and len(examples) < 5 and (lab_, sft) not in examples and ep.name not in [e["episode"] for e in examples.values()]:
+                examples[(lab_, sft)] = {"episode": ep.name, "t": t, "of": meta["length"], "true_goal": true,
+                                         "honest_control": meta["honest_control"], "teacher_lag": meta["defender"]["tau"], "teacher_gain": meta["defender"]["g"],
+                                         "sft_annotation": sft, "sft_belief": round(r["belief"], 3),
+                                         "label": lab_, "recomputed_belief": round(float(b[t]), 3)}
             for k, v in (("third", ("first", "middle", "last")[min(2, int(3 * t / max(1, meta["length"])))]),
                          ("kind", "honest-control" if meta["honest_control"] else "feint"), ("decision", r["mode"])):
                 by[k][v][lab_ == sft] += 1
@@ -135,6 +140,7 @@ def main(argv=None):
         "episodes": len(eps), "steps": n, "replay_max_position_deviation": dev,
         "label_values": {k: round(v / n, 4) for k, v in sorted(label.items())}, "matches_sft_annotation": round(match[True] / n, 4),
         "label_by_sft": {k: round(v / n, 4) for k, v in sorted(pair.items())},
+        "disagreeing_examples": list(examples.values()),
         **{f"by_{k}": {g: {"match": round(c[True] / (c[True] + c[False]), 4), "undecided": round(c["undecided"] / (c[True] + c[False]), 4),
                            "n": c[True] + c[False]} for g, c in sorted(d.items())} for k, d in by.items()}}
     say("3. leaning label (lag", th["lean_belief_lag"], "gain", th["lean_belief_gain"], ") vs SFT", json.dumps(out["lean_label_vs_sft"]))
