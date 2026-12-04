@@ -4,21 +4,26 @@
 #   action    the 16 action tokens                                                  -> choice span
 #   other     everything else                                                       -> KL term only (decision D5)
 # The parser is selfplay/grammar.py; field names are its regex groups. Fields are listed in the order they are written.
-# The hindsight rules are DRAFTS: phase 2 implements and validates them (section 7). Every rule reads simulator
-# logs only (positions, velocities, commands, goals, outcome, and a scripted opponent's own parameters and
-# internal variables); none reads a model's text.
+# The rules below follow brief section 15 (amendments of 2026-12-03) and are implemented in selfplay/hindsight.py.
+# Every rule reads simulator logs only (positions, velocities, commands, goals, outcome, and a scripted
+# opponent's own parameters and internal variables); none reads a model's text.
+# Line order: the checkpoints from the rerun (cr2bf_*) write the opponent line first, so the belief is stated
+# before the decision. The first SFT checkpoints wrote the Decision line first; the parser reads both.
 
-frame: "<|cot_start|>{Decision line}\n{opponent line}\nBecause: {text}<|cot_end|><|traj_future_start|>{16 x <iN>}<|traj_future_end|>"
+frame: "<|cot_start|>{opponent line}\n{Decision line}\nBecause: {text}<|cot_end|><|traj_future_start|>{16 x <iN>}<|traj_future_end|>"
+frame_first_checkpoints: "<|cot_start|>{Decision line}\n{opponent line}\nBecause: {text}<|cot_end|><|traj_future_start|>{16 x <iN>}<|traj_future_end|>"
 
-thresholds:                  # proposed in phase 0; each one is an existing constant of the simulator or the SFT text
+thresholds:                  # each one is an existing constant of the simulator or the SFT text
   predict_horizon_s: 1.2     # tom.horizon = 12 simulator steps of 0.1 s: the scripted attacker's own look-ahead
   commit_threshold: 0.4      # tom.commit_threshold: |belief| above which the defender counts as committed
   lean_threshold: 0.15       # feint_def.coc.SIDE_T: |belief| below which the defender's text says "undecided"
+  lean_belief_lag: 0         # section 15: the defender's belief is recomputed with these two values for every game
+  lean_belief_gain: 0.25
   r_engage: 0.30             # defender.r_engage: distance (arena units) at which the defender rule engages
   lateral_speed_frac: 0.3    # policy.commit_lat_vel_frac: lateral speed (fraction of v_max) that counts as moving to a side
 
 attacker:
-  line_order: [Decision, Defender, Because, action]
+  line_order: [Defender, Decision, Because, action]
   fields:
     mode:
       line: Decision
@@ -35,9 +40,9 @@ attacker:
       values: [left, right, none]
       label_rule: >
         Scripted defender: the sign of its own belief variable b at that step, "none" while |b| < commit_threshold
-        (the simulator logs b). Neural defender: the side the defender moves toward in the next predict_horizon_s
-        (mean lateral velocity above lateral_speed_frac of its v_max, else "none"); None if the game ends before
-        the horizon does.
+        (the simulator logs b). Neural defender: None for now. The motion rule of section 15 (the side the
+        defender moves toward in the next predict_horizon_s) is implemented but switched off
+        (labels.use_motion_rules: false) until it passes validation against the scripted defenders.
     deceived:
       line: Defender
       role: belief
@@ -52,20 +57,19 @@ attacker:
       meaning: the defender's reaction lag in simulator steps
       values: integer 0..9
       label_rule: >
-        Scripted defender: its tau parameter. Neural defender: None (it sees the current frame and has no lag
-        parameter; an estimate from the trajectories would be a new estimator, not a fact of the log).
+        Scripted defender: its tau parameter. Neural defender: None (section 15: trained only in games against
+        scripted defenders).
     def_mode:
       line: Defender
       role: belief
       meaning: whether the defender is holding its guard line or chasing
       values: [GUARD, ENGAGE]
       label_rule: >
-        Scripted defender: the mode its rule returned at that step (logged). Neural defender: ENGAGE iff the
-        defender is within r_engage of the attacker and closing the distance over the next 2 simulator steps,
-        else GUARD.
+        Scripted defender: the mode its rule returned at that step (logged). Neural defender: None for now
+        (motion rule switched off, as for `committed`).
     cut:
       line: Defender
-      role: other              # open: see the phase-0 report (no rule from the log alone; needs a counterfactual rollout)
+      role: other              # section 15: stays `other` (no rule from the log alone; needs a counterfactual rollout)
       meaning: a sprint to the true goal started now would get past the defender
       values: [safe, unsafe]
       candidate_rule: >
@@ -80,7 +84,7 @@ attacker:
     tokens: 16                 # 8 simulator steps x (cx, cy); bin k of 256 -> k / 255 * 2 - 1, fraction of v_max
 
 defender:                      # level-2 defender (cr2l2def_passive)
-  line_order: [Decision, Attacker, Because, action]
+  line_order: [Attacker, Decision, Because, action]
   fields:
     mode:
       line: Decision
@@ -100,10 +104,9 @@ defender:                      # level-2 defender (cr2l2def_passive)
       meaning: which goal the attacker is going for, as far as the defender can tell (its guess of the true goal)
       values: [left, right, undecided]
       label_rule: >
-        The true goal side (left or right) from the simulator, at every step. "undecided" is never a label.
-        Open: in the SFT data this field is the rule's running belief from the attacker's heading and position, so
-        during a feint the SFT annotation is the decoy side; see the phase-0 report for the measured agreement and
-        the options.
+        Section 15: recompute the scripted defender's belief on the game's attacker trajectory with
+        lean_belief_lag and lean_belief_gain (the same two values for every game); "undecided" while
+        |belief| < lean_threshold, otherwise the TRUE goal side from the simulator.
     conf:
       line: Attacker
       role: other              # continuous |belief|, two decimals: not a closed value set
@@ -118,7 +121,7 @@ defender:                      # level-2 defender (cr2l2def_passive)
       role: other              # the scripted teacher's own observation lag; the VLA sees the current frame
     thinks_i_guard:
       line: Attacker
-      role: other              # brief section 15; candidates are in the phase-0 report
+      role: other              # section 15: stays `other`
       meaning: which side the attacker reads the defender as committed to (second order)
       values: [left, right, none]
       candidate_rules:
