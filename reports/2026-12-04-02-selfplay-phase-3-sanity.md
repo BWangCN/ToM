@@ -70,7 +70,7 @@ The attacker's win rate swings by 20 points between evaluations (0.195, 0.395, 0
 
 Facts that stand out:
 
-- **The update is too large.** The largest log ratio is the biggest change of any one choice token's log-probability between the start and the end of the same iteration's update (8 to 20 optimizer steps). In the 8-game check it was 0.57; here it is 14 to 33. The clip at 0.2 does not bound this, because the clipped term only stops pushing a token once its ratio is outside the clip range, and the other loss terms keep moving the weights.
+- **The update is too large.** The largest log ratio is the biggest change of any one choice token's log-probability between the start and the end of the same iteration's update (70 to 200 optimizer steps of 16 records each; an iteration holds 1,100 to 3,200 decision steps). In the 8-game check, with 8 optimizer steps, it was 0.57; here it is 14 to 33. The clip at 0.2 does not bound this, because the clipped term only stops pushing a token once its ratio is outside the clip range, and the other loss terms keep moving the weights.
 - **The KL term does not hold the policy.** With weight 0.05 the mean KL reached 0.12–0.22 nats per token (stop limit 0.3).
 - **About 80 % of the attacker's labelled steps have at least one belief field that differs from what the model wrote**, mostly `lag`, which the SFT model writes at chance level. For the defender it is 30–40 %. The belief cross-entropy acts on all of these at weight 1.0.
 - Gradient norm before clipping: 40–120 for the attacker, 90–190 for the defender, clipped to 1.0 at every step.
@@ -94,7 +94,7 @@ I found no bug. That is not proof that there is none: the trainer has only been 
 
 ## 5. Possible causes (not tested)
 
-1. **Step size.** AdamW moves every weight by about the learning rate per step whatever the gradient's size, so 1e-6 on all 2 billion weights of the language model can be a large step in output space. The log ratios of 20–30 nats within one iteration point here.
+1. **Step size.** AdamW moves every weight by about the learning rate per step whatever the gradient's size, so 1e-6 on all 2 billion weights of the language model can be a large step in output space, and one iteration takes 70 to 200 such steps on the same games. The log ratios of 20–30 nats within one iteration point here.
 2. **The belief term dominates.** It has weight 1.0, acts on most steps, and for `lag` (attacker) and `lean` (defender) it pushes against what the SFT model writes with confidence. The decision line now comes after the belief line, so a changed belief changes the decisions that follow.
 3. **Weak signal in the policy-gradient term.** 64 games per iteration, with the advantage spread over every step of a game.
 4. **The KL weight of 0.05 is too small** to matter next to the other terms.
@@ -105,7 +105,7 @@ The brief says to stop when the sanity run does not improve. To find out which t
 
 - (a) policy-gradient term + KL + SFT replay, belief weight 0;
 - (b) belief term + KL + SFT replay, no policy-gradient term;
-- (c) all terms, learning rate 1e-7.
+- (c) all terms, learning rate 1e-7 (or the same learning rate with one pass limited to 16 optimizer steps per iteration).
 
 If (a) improves and (b) does not, the belief labels are the problem (and `lag` should probably leave the loss). If (c) is stable, the step size is. Please say whether to run these, or what you would change instead.
 
