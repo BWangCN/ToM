@@ -95,7 +95,12 @@ def main(argv=None):
         row = {"eval": tag, "iteration": learner.iteration, "games": len(games), "win_rate": wins / len(games), "wilson95": [lo, hi],
                "malformed_rate": s[role]["malformed_rate"], "belief_accuracy": {f: (k / n if n else None) for f, (k, n) in acc.items()},
                "belief_labelled": {f: n for f, (k, n) in acc.items()}, "agreement_rate": sum(cs) / max(1, len(cs)),
-               "mean_length_decision_steps": s["mean_length_decision_steps"], "sft_val_loss": learner.sft_val_loss(),
+               "mean_length_decision_steps": s["mean_length_decision_steps"],
+               "outcomes": {o: sum(g["outcome"] == o for g in games) for o in sorted({g["outcome"] for g in games})},
+               "length_by_result": {k: (sum(x) / len(x) if x else None) for k, x in
+                                    (("won", [len(g["steps"][role]) for g in games if g["attacker_win"] == (role == "attacker")]),
+                                     ("lost", [len(g["steps"][role]) for g in games if g["attacker_win"] != (role == "attacker")]))},
+               "sft_val_loss": learner.sft_val_loss(),
                "seconds": round(time.time() - t0, 1)}
         say(json.dumps(row))
         metrics.write(json.dumps(row) + "\n"); metrics.flush()

@@ -1,0 +1,39 @@
+# rerun.yaml plus the two trainer settings tested in reports/2026-12-15-15-selfplay-phase-3-step-limit.md (last two lines).
+# Settings from the output-order rerun on (brief section 15, amendments of 2026-12-03). Applied on top of base.yaml:
+#   python -m selfplay.<module> --config configs/selfplay/rerun.yaml
+# The checkpoints write the opponent line before the Decision line. base.yaml still names the first SFT checkpoints,
+# which the diagnosis runs use.
+paths:
+  attacker_sft_ckpt: /srv/shared/mkim229/ToM/selfplay/ckpt/cr2bf_att_stage1/final
+  defender_sft_ckpt: /srv/shared/mkim229/ToM/selfplay/ckpt/cr2bf_l2def_stage1/final
+  attacker_expert_ckpt: /srv/shared/mkim229/ToM/selfplay/ckpt/cr2bf_att_stage2/final       # evaluation only
+  defender_expert_ckpt: /srv/shared/mkim229/ToM/selfplay/ckpt/cr2bf_l2def_stage2/final     # evaluation only
+  sft_data_attacker: /srv/shared/mkim229/ToM/selfplay/sft_bf/attacker_train
+  sft_val_attacker: /srv/shared/mkim229/ToM/selfplay/sft_bf/attacker_val
+  sft_data_defender: /srv/shared/mkim229/ToM/selfplay/sft_bf/defender_train
+  sft_val_defender: /srv/shared/mkim229/ToM/selfplay/sft_bf/defender_val
+
+model:
+  line_order: opponent_first
+
+# Section 15 asked for 0.7 with the action-block mask unless the diversity test says otherwise. The test
+# (64 eval_dev_v2 scenarios x 8 games, SFT against SFT) gave 60 of 64 mixed groups at 0.5 without the mask and
+# 61 of 64 at 0.7 with it: not clearly higher, so the rule of section 15 sends us back to 0.5 without the mask.
+rollout:
+  rollout_temperature: 0.5
+  opponent_temperature: 0.5
+  mask_action_block: false     # the trainer uses the same setting when it recomputes log-probabilities and the KL
+
+eval:
+  dev_set: eval_dev_v2         # balanced over rho and the goal side
+  test_set: eval_test_v2
+
+labels:
+  lean_belief_lag: 0           # the scripted belief behind the "leaning" label is recomputed with these, every game
+  lean_belief_gain: 0.25
+
+train:
+  reference_dtype: fp32
+  pg_action_tokens: 4          # policy gradient on the Decision tokens and the first 4 action tokens; the rest KL only
+  max_optimizer_steps: 8       # test setting (report 2026-12-15): at most 8 optimizer steps per iteration
+  belief_skip_fields: [lag]    # test setting: lag is scored and reported but left out of the belief loss

@@ -60,6 +60,7 @@ def prepare(games, role, tok, info, labeller, cfg, group_of, run=""):
     by_game = {}
     for rec in recs:
         by_game.setdefault(rec["game"], []).append(rec)
+    skip = set(tc.get("belief_skip_fields") or [])      # test option: fields left out of the belief loss (still scored)
     acc, agr = {}, {}
     for gi, g in enumerate(games):
         labs, cs = labeller.labels(g, role), A.game_agreement(g, role)
@@ -70,7 +71,8 @@ def prepare(games, role, tok, info, labeller, cfg, group_of, run=""):
                 if lab.get(f) is not None:
                     tot += 1
                     hit += int(not rec["malformed"] and str(rec["fields"][f]) == str(lab[f]))
-            rec["rel_ids"], rec["label_pos"], rec["rel_changed"] = relabel(tok, info, role, rec, lab)
+            used = {f: (None if f in skip else v) for f, v in lab.items()} if skip else lab
+            rec["rel_ids"], rec["label_pos"], rec["rel_changed"] = relabel(tok, info, role, rec, used)
         acc[gi] = hit / tot if tot else 0.0
         ok = [x for x in by_game.get(gi, []) if not x["malformed"]]
         agr[gi] = float(np.mean([x["c"] for x in ok])) if ok else 0.0
@@ -78,6 +80,8 @@ def prepare(games, role, tok, info, labeller, cfg, group_of, run=""):
     for grp in sorted(set(group_of)):
         gis = [gi for gi in range(len(games)) if group_of[gi] == grp]
         z = [by_game[gi][0]["z"] if gi in by_game else 0 for gi in gis]
+        if tc.get("shuffle_outcomes"):                  # control: outcomes permuted inside the group, so the credit
+            random.Random(f"{games[gis[0]]['seed']}-{grp}").shuffle(z)   # keeps its distribution and loses its meaning
         if shared:
             _, adv = L.credit_shared(z, [acc[gi] for gi in gis], [agr[gi] for gi in gis], tc["w_acc"], tc["w_agr"])
             for gi, a in zip(gis, adv):
@@ -194,7 +198,9 @@ class Learner:
         order = list(range(len(recs)))
         random.Random(seed).shuffle(order)
         mbs = [[recs[i] for i in order[k:k + mb]] for k in range(0, len(order), mb)]
-        with torch.no_grad():                                   # pi_old, in the minibatches of the update
+        if tc.get("max_optimizer_steps"):               # test option: at most this many optimizer steps per iteration
+            accum = max(accum, -(-len(mbs) // int(tc["max_optimizer_steps"])))
+        with torch.no_grad():                                  # pi_old, in the minibatches of the update
             for part in mbs:
                 sc = self._score(self.vlm, part)
                 i = 0
