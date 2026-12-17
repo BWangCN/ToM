@@ -62,7 +62,7 @@ What the tables show:
 
 - The SFT defender wins 0.685 against the SFT attacker but only 0.445 against attacker v1: turn 1 cost the defender 24 points. This turn won back 8 of them.
 - The first two iterations happened to draw attacker v0. The first update had a gradient norm of 255, five to ten times the later values (25 to 53), with a belief loss of 2.04. Iterations 3 and 4 were the first against v1; the KL jumped to 0.071 and 0.145, and the malformed spike came in iteration 4.
-- `lean` against v1 starts far below chance for a two-way guess (0.395): the SFT defender is misled by attacker v1 more often than not. After the turn it is right in 78 % of the steps.
+- `lean` (left, right or undecided) against v1 starts at 0.395, against 0.614 against the SFT attacker: attacker v1 misleads the SFT defender. After the turn the defender is right in 78 % of the steps.
 - 39 % of the labelled steps had their `lean` value replaced by the hindsight label in the belief loss, more than in any other turn.
 
 ## 4. Tests
@@ -101,6 +101,8 @@ The brief has no gate for a single turn. Its stop conditions for self-play (sect
 - Whether the large first gradient (255) comes from the `lean` loss against attacker v0 or from something else.
 
 ## 8. Decisions needed from Beichen
+
+**Decided by Mia on 2026-12-17: (a).** The account is in section 10 of the report on the whole run (`reports/2026-12-17-16-selfplay-sp1-self-play.md`). You may decide otherwise.
 
 1. **The malformed stop.** (a) Accept the rest of the run as it is, since the rate returned to under 0.3 % in the next iteration and stayed under 1.2 %, and all evaluations stayed under 0.6 %. (b) Treat everything after iteration 4 of this turn as void and rerun from turn 2 with the stop in place. Recommendation: (a) for this sanity run, with the malformed stop now in the driver (added after the run; the two conditions that are checked after a turn are still checked by hand).
 

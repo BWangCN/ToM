@@ -64,6 +64,7 @@ selfplay:
   pool_max_versions: 4
   sanity_iters: 20
   kl_stop: 0.3                 # nats per token
+  malformed_stop: 0.05         # share of malformed outputs of the learner in one iteration (brief section 9)
 
 train:
   minibatch_size: 2            # section 15: a smaller minibatch with gradient accumulation to the same effective batch

@@ -197,6 +197,10 @@ def main(argv=None):
         write({"round": rnd, "role": role, "iteration": it, "rollout": roll, "update": upd, "seconds_rollout": round(t_roll, 1),
                "seconds_total": round(time.time() - t0, 1),
                "peak_gib": [round(torch.cuda.max_memory_allocated(d) / 2**30, 1) for d in range(torch.cuda.device_count())]})
+        if roll["malformed_rate"] > sp["malformed_stop"]:
+            say(f"malformed rate {roll['malformed_rate']:.4f} of the training games is above malformed_stop {sp['malformed_stop']}: stopping")
+            stopped = True
+            break
         if upd["l_kl"] > sp["kl_stop"]:
             say(f"KL {upd['l_kl']:.3f} nats per token is above kl_stop {sp['kl_stop']}: stopping")
             stopped = True
